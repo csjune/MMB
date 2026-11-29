@@ -13,12 +13,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use super::wide_null;
 use crate::log::log;
 
-// Slint's Windows tray backend registers its icon on a message-only window of
-// this class, always with the same icon id. Slint has no API for the icon's
-// position, so these mirror its private `CLASS_NAME` and `TRAY_UID` in
-// i-slint-core's items/system_tray/windows.rs. Check them whenever Slint is
-// upgraded: if they change, scrolling over the tray icon silently stops
-// working, apart from the log message below.
+// Slint's Windows tray backend registers its icon on a hidden top-level window
+// (or a message-only window on Slint 1.18) of this class, always with the same
+// icon id. Slint has no API for the icon's position, so these mirror its
+// private `CLASS_NAME` and `TRAY_UID` in i-slint-core's
+// items/system_tray/windows.rs. Check them whenever Slint is upgraded: if they
+// change, scrolling over the tray icon silently stops working, apart from the
+// log message below.
 const SLINT_TRAY_WINDOW_CLASS: &str = "SlintSystemTrayWindow";
 const SLINT_TRAY_ICON_ID: u32 = 1;
 
@@ -78,18 +79,22 @@ pub fn point_is_over_tray_icon(x: i32, y: i32) -> bool {
 fn own_tray_window() -> Option<HWND> {
     let class_name = wide_null(SLINT_TRAY_WINDOW_CLASS);
     let process_id = unsafe { GetCurrentProcessId() };
-    let mut window = ptr::null_mut();
 
-    loop {
-        window = unsafe { FindWindowExW(HWND_MESSAGE, window, class_name.as_ptr(), ptr::null()) };
-        if window.is_null() {
-            return None;
-        }
+    for parent in [ptr::null_mut(), HWND_MESSAGE] {
+        let mut window = ptr::null_mut();
+        loop {
+            window = unsafe { FindWindowExW(parent, window, class_name.as_ptr(), ptr::null()) };
+            if window.is_null() {
+                break;
+            }
 
-        let mut owner_process_id = 0;
-        unsafe { GetWindowThreadProcessId(window, &mut owner_process_id) };
-        if owner_process_id == process_id {
-            return Some(window);
+            let mut owner_process_id = 0;
+            unsafe { GetWindowThreadProcessId(window, &mut owner_process_id) };
+            if owner_process_id == process_id {
+                return Some(window);
+            }
         }
     }
+
+    None
 }
