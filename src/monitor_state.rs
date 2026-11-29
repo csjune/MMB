@@ -7,6 +7,7 @@ use crate::MonitorEntry;
 use monbcon::{ApplyReport, BrightnessUpdate, MonitorId, MonitorSnapshot};
 
 const TOOLTIP_NAME_MAX_CHARS: usize = 24;
+const TOOLTIP_SUMMARY_MAX_CHARS: usize = 110;
 
 pub(crate) struct MonitorState {
     generation: u64,
@@ -49,26 +50,37 @@ impl MonitorState {
         self.model.set_vec(entries);
     }
 
-    pub(crate) fn update_brightness(&mut self, monitor_id: &str, value: i32, sync_all: bool) {
+    pub(crate) fn update_brightness(
+        &mut self,
+        monitor_id: &str,
+        value: i32,
+        sync_all: bool,
+    ) -> bool {
         let value = value.clamp(0, 100);
+        let mut changed = false;
 
         if sync_all {
             for row in 0..self.model.row_count() {
-                self.set_row_brightness(row, value);
+                if self.set_row_brightness(row, value) {
+                    changed = true;
+                }
             }
         } else if let Some(row) = self.row_for_monitor(monitor_id) {
-            self.set_row_brightness(row, value);
+            changed = self.set_row_brightness(row, value);
         }
+
+        changed
     }
 
     /// Scrolls every monitor at once, as the tray icon has no single slider.
     /// With sync enabled all monitors follow the first one; otherwise each
     /// monitor steps from its own value.
-    pub(crate) fn scroll_all(&mut self, steps: i32, sync_all: bool) {
+    pub(crate) fn scroll_all(&mut self, steps: i32, sync_all: bool) -> bool {
         let Some(first) = self.model.row_data(0) else {
-            return;
+            return false;
         };
         let synced_value = brightness_after_scroll(first.brightness, steps);
+        let mut changed = false;
 
         for row in 0..self.model.row_count() {
             let value = if sync_all {
@@ -79,8 +91,12 @@ impl MonitorState {
                 };
                 brightness_after_scroll(entry.brightness, steps)
             };
-            self.set_row_brightness(row, value);
+            if self.set_row_brightness(row, value) {
+                changed = true;
+            }
         }
+
+        changed
     }
 
     /// Short brightness description for the tray tooltip, which Windows
@@ -98,7 +114,7 @@ impl MonitorState {
             return format!("Brightness: {}%", first.brightness);
         }
 
-        entries
+        let lines: Vec<String> = entries
             .iter()
             .map(|entry| {
                 format!(
@@ -107,8 +123,19 @@ impl MonitorState {
                     entry.brightness
                 )
             })
-            .collect::<Vec<_>>()
-            .join("\n")
+            .collect();
+
+        format_tooltip_lines(&lines, TOOLTIP_SUMMARY_MAX_CHARS)
+    }
+
+    pub(crate) fn rollback_for_worker_reset(&mut self, in_flight: &[BrightnessUpdate]) {
+        let pending = self.take_pending();
+        self.restore_unsent(&pending);
+        self.restore_unsent(in_flight);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.replace_snapshots(0, Vec::new());
     }
 
     pub(crate) fn take_pending(&mut self) -> Vec<BrightnessUpdate> {
@@ -211,14 +238,62 @@ impl MonitorState {
         })
     }
 
-    fn set_row_brightness(&mut self, row: usize, value: i32) {
-        if let Some(mut entry) = self.model.row_data(row) {
-            entry.brightness = value;
-            let monitor_id = MonitorId::new(entry.id.as_str());
-            self.model.set_row_data(row, entry);
-            self.pending.insert(monitor_id, value);
+    fn set_row_brightness(&mut self, row: usize, value: i32) -> bool {
+        let Some(mut entry) = self.model.row_data(row) else {
+            return false;
+        };
+        if entry.brightness == value {
+            return false;
+        }
+        entry.brightness = value;
+        let monitor_id = MonitorId::new(entry.id.as_str());
+        self.model.set_row_data(row, entry);
+        self.pending.insert(monitor_id, value);
+        true
+    }
+}
+
+fn format_tooltip_lines(lines: &[String], max_chars: usize) -> String {
+    let full_chars: usize = lines.iter().map(|line| line.chars().count()).sum::<usize>()
+        + lines.len().saturating_sub(1);
+    if full_chars <= max_chars {
+        return lines.join("\n");
+    }
+
+    let mut kept = 0;
+    let mut used_chars = 0;
+    for (index, line) in lines.iter().enumerate() {
+        let shown = index + 1;
+        let remaining = lines.len() - shown;
+        let suffix_chars = if remaining == 0 {
+            0
+        } else {
+            format!("\n+{remaining} more").chars().count()
+        };
+        let line_chars = line.chars().count();
+        let next_used = if index == 0 {
+            line_chars
+        } else {
+            used_chars + 1 + line_chars
+        };
+        if next_used + suffix_chars <= max_chars {
+            kept = shown;
+            used_chars = next_used;
+        } else {
+            break;
         }
     }
+
+    if kept == 0 {
+        return elide(&lines[0], max_chars);
+    }
+
+    let mut result = lines[..kept].join("\n");
+    let remaining = lines.len() - kept;
+    if remaining > 0 {
+        result.push_str(&format!("\n+{remaining} more"));
+    }
+    result
 }
 
 fn elide(text: &str, max_chars: usize) -> String {
@@ -443,5 +518,46 @@ mod tests {
         state.reconcile_apply_report(failed_report(1, id, 60, 20));
 
         assert_eq!(state.model().row_data(0).unwrap().brightness, 60);
+    }
+
+    #[test]
+    fn unchanged_brightness_updates_do_not_queue_pending_writes() {
+        let mut state = state_with(&[("A", 0), ("B", 50)]);
+        assert!(!state.update_brightness("wmi:A", 0, false));
+        assert!(!state.has_pending());
+
+        assert!(state.update_brightness("wmi:A", 50, true));
+        assert_eq!(state.take_pending().len(), 1);
+
+        let mut at_bounds = state_with(&[("A", 100)]);
+        assert!(!at_bounds.scroll_all(1, true));
+        assert!(!at_bounds.has_pending());
+    }
+
+    #[test]
+    fn worker_reset_rollback_restores_pending_and_inflight_changes() {
+        let mut state = state_with(&[("A", 40), ("B", 60)]);
+        assert!(state.update_brightness("wmi:A", 75, false));
+        let in_flight = state.take_pending();
+        assert!(state.update_brightness("wmi:B", 85, false));
+
+        state.rollback_for_worker_reset(&in_flight);
+
+        assert!(!state.has_pending());
+        assert_eq!(brightness_values(&state), vec![40, 60]);
+    }
+
+    #[test]
+    fn brightness_summary_caps_many_monitors_within_tooltip_budget() {
+        let state = state_with(&[
+            ("Monitor One Long Display Name", 10),
+            ("Monitor Two Long Display Name", 20),
+            ("Monitor Three Long Display Name", 30),
+            ("Monitor Four Long Display Name", 40),
+            ("Monitor Five Long Display Name", 50),
+        ]);
+        let summary = state.brightness_summary();
+        assert!(summary.chars().count() <= super::TOOLTIP_SUMMARY_MAX_CHARS);
+        assert!(summary.ends_with(" more"));
     }
 }

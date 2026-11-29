@@ -13,10 +13,11 @@ use windows_sys::Win32::System::Registry::{
     RegSetKeyValueW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, HWND_BROADCAST, PostMessageW, SMTO_ABORTIFHUNG, SMTO_NOTIMEOUTIFNOTHUNG,
-    SendMessageTimeoutW, SendNotifyMessageW, WM_DWMCOLORIZATIONCOLORCHANGED, WM_SETTINGCHANGE,
-    WM_SYSCOLORCHANGE, WM_THEMECHANGED,
+    FindWindowExW, HWND_BROADCAST, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
+    SendNotifyMessageW, WM_DWMCOLORIZATIONCOLORCHANGED, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE,
+    WM_THEMECHANGED,
 };
+#[cfg(target_pointer_width = "64")]
 use windows_sys::core::BOOL;
 
 use super::wide_null;
@@ -363,7 +364,7 @@ fn broadcast_setting_change(setting: Option<&str>) {
             WM_SETTINGCHANGE,
             0,
             setting_ptr,
-            SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG,
+            SMTO_ABORTIFHUNG,
             500,
             ptr::null_mut(),
         );
@@ -398,7 +399,7 @@ fn notify_taskbar_window(window: HWND) {
                 WM_SETTINGCHANGE,
                 0,
                 setting.as_ptr() as LPARAM,
-                SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG,
+                SMTO_ABORTIFHUNG,
                 500,
                 ptr::null_mut(),
             );
@@ -416,7 +417,7 @@ fn broadcast_theme_messages(window: HWND) {
                 message,
                 0,
                 0,
-                SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG,
+                SMTO_ABORTIFHUNG,
                 500,
                 ptr::null_mut(),
             );
@@ -426,6 +427,7 @@ fn broadcast_theme_messages(window: HWND) {
     }
 }
 
+#[cfg(target_pointer_width = "64")]
 fn update_per_user_system_parameters() {
     type UpdatePerUserSystemParameters = unsafe extern "system" fn(u32, BOOL) -> BOOL;
 
@@ -446,6 +448,9 @@ fn update_per_user_system_parameters() {
         update(1, 1);
     }
 }
+
+#[cfg(not(target_pointer_width = "64"))]
+fn update_per_user_system_parameters() {}
 
 #[cfg(test)]
 mod tests {

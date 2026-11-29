@@ -443,17 +443,17 @@ export component TrayIcon inherits SystemTrayIcon {
     title: "MMB";
 
     clicked => {
-        root.toggle-window();
+        root.toggle-window(false);
     }
 
-    callback toggle-window();
+    callback toggle-window(bool);
     callback quit-requested();
 
     Menu {
         MenuItem {
             title: "Show/Hide";
             activated => {
-                root.toggle-window();
+                root.toggle-window(true);
             }
         }
 

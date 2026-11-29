@@ -181,14 +181,15 @@ impl AppController {
     }
 
     fn install_handlers(self: &Rc<Self>) {
-        self.tray.on_toggle_window(app_callback!(self, |app| {
-            if !app.popup.should_toggle_on_tray_click() {
-                return;
-            }
-            if let Err(error) = app.toggle_popup() {
-                log!("failed to toggle popup: {error}");
-            }
-        }));
+        self.tray
+            .on_toggle_window(app_callback!(self, |app, from_menu| {
+                if !from_menu && !app.popup.should_toggle_on_tray_click() {
+                    return;
+                }
+                if let Err(error) = app.toggle_popup() {
+                    log!("failed to toggle popup: {error}");
+                }
+            }));
 
         self.tray.on_quit_requested(|| {
             slint::quit_event_loop().ok();
@@ -255,10 +256,11 @@ impl AppController {
 
     fn update_brightness(self: &Rc<Self>, monitor_id: SharedString, value: i32) {
         let sync_all = self.sync_all.get();
-        self.update_monitor_state(|state| {
+        if self.update_monitor_state(|state| {
             state.update_brightness(monitor_id.as_str(), value, sync_all)
-        });
-        self.apply_immediately();
+        }) {
+            self.apply_immediately();
+        }
     }
 
     fn scroll_brightness(self: &Rc<Self>, monitor_id: SharedString, steps: i32) {
@@ -279,8 +281,9 @@ impl AppController {
             return;
         }
         let sync_all = self.sync_all.get();
-        self.update_monitor_state(|state| state.scroll_all(steps, sync_all));
-        self.apply_immediately();
+        if self.update_monitor_state(|state| state.scroll_all(steps, sync_all)) {
+            self.apply_immediately();
+        }
     }
 
     /// Changes the monitor state and keeps the tray tooltip in step with it.
@@ -309,19 +312,25 @@ impl AppController {
     }
 
     fn request_refresh(self: &Rc<Self>) {
+        self.request_refresh_with_status(true);
+    }
+
+    fn request_refresh_with_status(self: &Rc<Self>, clear_status: bool) {
         let decision = self.requests.borrow_mut().request_refresh();
         match decision {
-            RefreshDecision::Send { request_id } => self.send_refresh(request_id),
+            RefreshDecision::Send { request_id } => self.send_refresh(request_id, clear_status),
             RefreshDecision::Coalesced => {}
             RefreshDecision::Deferred => self.set_status_message("Monitor service is still busy."),
         }
     }
 
     /// Sends a refresh, carrying any brightness changes not applied yet.
-    fn send_refresh(self: &Rc<Self>, request_id: u64) {
+    fn send_refresh(self: &Rc<Self>, request_id: u64, clear_status: bool) {
         let updates = self.monitor_state.borrow_mut().take_pending();
         self.set_refreshing(true);
-        self.set_status_message("");
+        if clear_status {
+            self.set_status_message("");
+        }
 
         let tracked_updates = updates.clone();
         let queued = if updates.is_empty() {
@@ -432,10 +441,11 @@ impl AppController {
     fn abandon_monitor_worker(self: &Rc<Self>) {
         log!("monitor worker stopped responding; replacing it");
         let abandoned = self.requests.borrow_mut().abandon();
-        self.replace_monitor_worker(&abandoned.updates, "Monitor service stopped responding.");
-        if abandoned.refresh {
-            self.request_refresh();
-        }
+        self.replace_monitor_worker(
+            &abandoned.updates,
+            "Monitor service stopped responding.",
+            abandoned.refresh,
+        );
     }
 
     fn handle_refresh_result(
@@ -482,7 +492,7 @@ impl AppController {
 
         let follow_up = self.requests.borrow_mut().complete_refresh();
         match follow_up {
-            Some(request_id) => self.send_refresh(request_id),
+            Some(request_id) => self.send_refresh(request_id, true),
             None => self.set_refreshing(false),
         }
     }
@@ -515,20 +525,32 @@ impl AppController {
 
     fn restart_monitor_worker(self: &Rc<Self>, status_message: &str) {
         let updates = self.requests.borrow_mut().reset();
-        self.replace_monitor_worker(&updates, status_message);
-        self.request_refresh();
+        self.replace_monitor_worker(&updates, status_message, true);
     }
 
     /// Starts a fresh worker and rolls back the brightness changes the old
     /// one never confirmed.
-    fn replace_monitor_worker(self: &Rc<Self>, unsent: &[BrightnessUpdate], status_message: &str) {
-        self.update_monitor_state(|state| state.restore_unsent(unsent));
+    fn replace_monitor_worker(
+        self: &Rc<Self>,
+        unsent: &[BrightnessUpdate],
+        status_message: &str,
+        auto_refresh: bool,
+    ) {
         self.monitor_worker.replace(MonitorWorker::new(app_notifier(
             AppController::drain_monitor_events,
         )));
         self.monitor_timeout_timer.stop();
         self.set_refreshing(false);
         self.set_status_message(status_message);
+
+        if auto_refresh {
+            self.update_monitor_state(|state| state.rollback_for_worker_reset(unsent));
+            self.request_refresh_with_status(false);
+        } else {
+            self.update_monitor_state(MonitorState::clear);
+            self.popup.with(|popup| popup.set_has_monitors(false));
+            self.popup.relayout(0);
+        }
     }
 
     fn set_status_message(&self, message: &str) {
@@ -557,19 +579,19 @@ impl AppController {
     }
 
     fn drain_theme_events(&self) {
-        loop {
-            match self.theme_worker.try_recv() {
-                Ok(ThemeEvent::Changed(Ok(dark_mode))) => {
+        while let Some(event) = self.theme_worker.try_recv() {
+            match event {
+                ThemeEvent::Changed(Ok(dark_mode)) => {
                     self.apply_windows_theme(dark_mode);
                 }
-                Ok(ThemeEvent::Changed(Err(error))) => {
+                ThemeEvent::Changed(Err(error)) => {
                     log!("Windows theme watcher stopped: {error}");
                 }
-                Ok(ThemeEvent::Toggled(Ok(dark_mode))) => {
+                ThemeEvent::Toggled(Ok(dark_mode)) => {
                     self.apply_windows_theme(dark_mode);
                     self.finish_theme_change();
                 }
-                Ok(ThemeEvent::Toggled(Err(error))) => {
+                ThemeEvent::Toggled(Err(error)) => {
                     log!("failed to change Windows theme: {error}");
                     if let Ok(dark_mode) = windows_integration::windows_main_dark_mode() {
                         self.apply_windows_theme(dark_mode);
@@ -577,12 +599,10 @@ impl AppController {
                     self.finish_theme_change();
                     self.set_status_message("Couldn't change Windows theme.");
                 }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    log!("theme worker disconnected");
+                ThemeEvent::ToggleStopped => {
+                    log!("theme worker stopped");
                     self.finish_theme_change();
                     self.set_status_message("Theme service stopped.");
-                    break;
                 }
             }
         }

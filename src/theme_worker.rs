@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::env;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -16,25 +17,30 @@ enum ThemeCommand {
     Toggle,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ThemeEvent {
     Changed(Result<bool, String>),
     Toggled(Result<bool, String>),
+    ToggleStopped,
 }
 
 pub(crate) struct ThemeWorker {
     commands: Sender<ThemeCommand>,
-    events: Receiver<ThemeEvent>,
+    toggle_events: Receiver<Result<bool, String>>,
+    watch_events: Receiver<Result<bool, String>>,
+    toggle_disconnected: Cell<bool>,
+    watch_disconnected: Cell<bool>,
 }
 
 impl ThemeWorker {
     pub(crate) fn new(notify: Notify) -> Self {
         let (command_sender, command_receiver) = mpsc::channel();
-        let (event_sender, event_receiver) = mpsc::channel();
-        let watcher_event_sender = event_sender.clone();
+        let (toggle_sender, toggle_events) = mpsc::channel();
+        let (watch_sender, watch_events) = mpsc::channel();
         let toggle_notify = Arc::clone(&notify);
         thread::spawn(move || {
             let _notify_on_exit = NotifyOnExit(Arc::clone(&toggle_notify));
-            let event_sender = event_sender;
+            let toggle_sender = toggle_sender;
             while let Ok(ThemeCommand::Toggle) = command_receiver.recv() {
                 let result = windows_integration::next_windows_dark_mode()
                     .map_err(|error| error.to_string())
@@ -43,18 +49,21 @@ impl ThemeWorker {
                         windows_integration::windows_main_dark_mode()
                             .map_err(|error| error.to_string())
                     });
-                let sent = event_sender.send(ThemeEvent::Toggled(result)).is_ok();
+                let sent = toggle_sender.send(result).is_ok();
                 toggle_notify();
                 if !sent {
                     break;
                 }
             }
         });
-        spawn_theme_watcher(watcher_event_sender, notify);
+        spawn_theme_watcher(watch_sender, notify);
 
         Self {
             commands: command_sender,
-            events: event_receiver,
+            toggle_events,
+            watch_events,
+            toggle_disconnected: Cell::new(false),
+            watch_disconnected: Cell::new(false),
         }
     }
 
@@ -64,12 +73,31 @@ impl ThemeWorker {
             .map_err(|error| error.to_string())
     }
 
-    pub(crate) fn try_recv(&self) -> Result<ThemeEvent, TryRecvError> {
-        self.events.try_recv()
+    pub(crate) fn try_recv(&self) -> Option<ThemeEvent> {
+        if !self.toggle_disconnected.get() {
+            match self.toggle_events.try_recv() {
+                Ok(result) => return Some(ThemeEvent::Toggled(result)),
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    self.toggle_disconnected.set(true);
+                    return Some(ThemeEvent::ToggleStopped);
+                }
+            }
+        }
+        if !self.watch_disconnected.get() {
+            match self.watch_events.try_recv() {
+                Ok(result) => return Some(ThemeEvent::Changed(result)),
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    self.watch_disconnected.set(true);
+                }
+            }
+        }
+        None
     }
 }
 
-fn spawn_theme_watcher(event_sender: Sender<ThemeEvent>, notify: Notify) {
+fn spawn_theme_watcher(event_sender: Sender<Result<bool, String>>, notify: Notify) {
     #[cfg(windows)]
     thread::spawn(move || {
         let _notify_on_exit = NotifyOnExit(Arc::clone(&notify));
@@ -77,7 +105,7 @@ fn spawn_theme_watcher(event_sender: Sender<ThemeEvent>, notify: Notify) {
         let watcher = match windows_integration::WindowsThemeWatcher::new() {
             Ok(watcher) => watcher,
             Err(error) => {
-                let _ = event_sender.send(ThemeEvent::Changed(Err(error.to_string())));
+                let _ = event_sender.send(Err(error.to_string()));
                 return;
             }
         };
@@ -88,9 +116,7 @@ fn spawn_theme_watcher(event_sender: Sender<ThemeEvent>, notify: Notify) {
                 .and_then(|()| windows_integration::windows_main_dark_mode());
             let stop = result.is_err();
             let sent = event_sender
-                .send(ThemeEvent::Changed(
-                    result.map_err(|error| error.to_string()),
-                ))
+                .send(result.map_err(|error| error.to_string()))
                 .is_ok();
             notify();
             if !sent || stop {
@@ -165,7 +191,10 @@ fn run_theme_helper(dark_mode: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_theme_helper_arguments;
+    use std::cell::Cell;
+    use std::sync::mpsc;
+
+    use super::{ThemeEvent, ThemeWorker, parse_theme_helper_arguments};
 
     fn arguments(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).into()).collect()
@@ -190,5 +219,27 @@ mod tests {
             parse_theme_helper_arguments(&arguments(&["--mmb-theme-helper"])),
             Some(Err(()))
         );
+    }
+
+    #[test]
+    fn toggle_stop_is_reported_even_while_watcher_channel_is_open() {
+        let (command_sender, _command_receiver) = mpsc::channel();
+        let (toggle_sender, toggle_events) = mpsc::channel();
+        let (watch_sender, watch_events) = mpsc::channel();
+        let worker = ThemeWorker {
+            commands: command_sender,
+            toggle_events,
+            watch_events,
+            toggle_disconnected: Cell::new(false),
+            watch_disconnected: Cell::new(false),
+        };
+
+        drop(toggle_sender);
+        assert_eq!(worker.try_recv(), Some(ThemeEvent::ToggleStopped));
+        assert_eq!(worker.try_recv(), None);
+
+        watch_sender.send(Ok(true)).unwrap();
+        assert_eq!(worker.try_recv(), Some(ThemeEvent::Changed(Ok(true))));
+        assert_eq!(worker.try_recv(), None);
     }
 }
