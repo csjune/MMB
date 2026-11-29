@@ -1,13 +1,13 @@
 [package]
 name = "mmb"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 build = "build.rs"
 description = "Multi Monitor Brightness"
 license = "MIT"
 
 [dependencies]
-monbcon = "0.2"
+monbcon = "0.3"
 slint = { version = "1.18", default-features = false, features = [
     "std",
     "backend-winit",
