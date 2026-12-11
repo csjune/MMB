@@ -1,5 +1,5 @@
-# Rust build output
-/target/
+# Build output
+/build/
 /dist/
 
 # Local Codex workspace metadata

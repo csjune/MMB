@@ -7,15 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag, for example v0.1.0"
+        description: "Release tag, for example v0.4.0"
         required: true
         type: string
 
 permissions:
   contents: write
-
-env:
-  CARGO_TERM_COLOR: always
 
 jobs:
   release-windows:
@@ -30,46 +27,76 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
       - name: Verify release version
         shell: pwsh
         run: |
-          if ($env:RELEASE_TAG -cnotmatch '^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
+          if ($env:RELEASE_TAG -cnotmatch '^v(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
             throw "Invalid release tag: $env:RELEASE_TAG"
           }
 
-          $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
-          $package = $metadata.packages | Where-Object { $_.name -eq "mmb" } | Select-Object -First 1
-          if ($null -eq $package) {
-            throw "MMB package was not found in cargo metadata"
+          $ver = $env:RELEASE_TAG.Substring(1)
+          $numVer = "$($Matches[1]),$($Matches[2]),$($Matches[3]),0"
+
+          $rc = Get-Content -Raw -Path mmb.rc
+          if ($rc -notmatch "(?m)^\s*FILEVERSION\s+$([regex]::Escape($numVer))\s*$") {
+            throw "mmb.rc FILEVERSION does not match $numVer for tag $env:RELEASE_TAG"
+          }
+          if ($rc -notmatch "(?m)^\s*PRODUCTVERSION\s+$([regex]::Escape($numVer))\s*$") {
+            throw "mmb.rc PRODUCTVERSION does not match $numVer for tag $env:RELEASE_TAG"
+          }
+          if ($rc -notmatch 'VALUE\s+"FileVersion",\s*"([^"]+)"' -or $Matches[1] -cne $ver) {
+            throw "mmb.rc FileVersion does not match $ver"
+          }
+          if ($rc -notmatch 'VALUE\s+"ProductVersion",\s*"([^"]+)"' -or $Matches[1] -cne $ver) {
+            throw "mmb.rc ProductVersion does not match $ver"
           }
 
-          $expectedTag = "v$($package.version)"
-          if ($env:RELEASE_TAG -cne $expectedTag) {
-            throw "Release tag $env:RELEASE_TAG does not match Cargo package version $expectedTag"
+          $stateIr = Get-Content -Raw -Path ir/02_state_layout.ll
+          if ($stateIr -notmatch '@s_mmb_ver\s*=\s*[^[]+\[[^\]]+\]\s*\[([^\]]+)\]') {
+            throw "@s_mmb_ver not found in ir/02_state_layout.ll"
           }
+          $codes = [regex]::Matches($Matches[1], 'i16\s+(-?\d+)') | ForEach-Object { [int]$_.Groups[1].Value }
+          if ($codes.Count -lt 2 -or $codes[-1] -ne 0) {
+            throw "@s_mmb_ver must be NUL-terminated in ir/02_state_layout.ll"
+          }
+          $decoded = -join ($codes[0..($codes.Count - 2)] | ForEach-Object { [char]$_ })
+          $expectedTip = "MMB $ver"
+          if ($decoded -cne $expectedTip) {
+            throw "ir/02_state_layout.ll @s_mmb_ver is '$decoded', expected '$expectedTip'"
+          }
+          Write-Host "Release tag $env:RELEASE_TAG matches mmb.rc and @s_mmb_ver."
 
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
-
-      - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --release --locked -- -D warnings
+      - name: Ensure LLVM toolchain
+        shell: pwsh
+        run: |
+          $llvmBin = "C:\Program Files\LLVM\bin"
+          if ((Test-Path (Join-Path $llvmBin "clang.exe")) -and (Test-Path (Join-Path $llvmBin "lld-link.exe"))) {
+            Add-Content -Path $env:GITHUB_PATH -Value $llvmBin
+            $env:PATH = "$llvmBin;$env:PATH"
+          }
+          if (-not (Get-Command clang.exe -ErrorAction SilentlyContinue) -or -not (Get-Command lld-link.exe -ErrorAction SilentlyContinue)) {
+            choco install llvm --no-progress -y
+            if (Test-Path $llvmBin) {
+              Add-Content -Path $env:GITHUB_PATH -Value $llvmBin
+              $env:PATH = "$llvmBin;$env:PATH"
+            }
+          }
+          clang --version
+          lld-link --version
 
       - name: Run tests
-        run: cargo test --workspace --release --locked
+        shell: pwsh
+        run: .\build.ps1 -Test
 
       - name: Build release
-        run: cargo build --release --locked -p mmb
+        shell: pwsh
+        run: .\build.ps1
 
       - name: Package Windows binary
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item -Path target\release\mmb.exe -Destination dist\mmb.exe
+          Copy-Item -Path build\mmb.exe -Destination dist\mmb.exe
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7.0.1

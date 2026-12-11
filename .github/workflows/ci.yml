@@ -12,9 +12,6 @@ on:
 permissions:
   contents: read
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
   build:
     name: Build Windows
@@ -24,22 +21,75 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.0
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - name: Ensure LLVM toolchain
+        shell: pwsh
+        run: |
+          $llvmBin = "C:\Program Files\LLVM\bin"
+          if ((Test-Path (Join-Path $llvmBin "clang.exe")) -and (Test-Path (Join-Path $llvmBin "lld-link.exe"))) {
+            Add-Content -Path $env:GITHUB_PATH -Value $llvmBin
+            $env:PATH = "$llvmBin;$env:PATH"
+          }
+          if (-not (Get-Command clang.exe -ErrorAction SilentlyContinue) -or -not (Get-Command lld-link.exe -ErrorAction SilentlyContinue)) {
+            choco install llvm --no-progress -y
+            if (Test-Path $llvmBin) {
+              Add-Content -Path $env:GITHUB_PATH -Value $llvmBin
+              $env:PATH = "$llvmBin;$env:PATH"
+            }
+          }
+          clang --version
+          lld-link --version
 
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
+      - name: Verify version metadata consistency
+        shell: pwsh
+        run: |
+          $rc = Get-Content -Raw -Path mmb.rc
+          if ($rc -notmatch 'VALUE\s+"ProductVersion",\s*"([^"]+)"') { throw "ProductVersion not found in mmb.rc" }
+          $ver = $Matches[1]
+          if ($rc -notmatch 'VALUE\s+"FileVersion",\s*"([^"]+)"' -or $Matches[1] -cne $ver) {
+            throw "FileVersion does not match ProductVersion ($ver) in mmb.rc"
+          }
+          if ($ver -notmatch '^(\d+)\.(\d+)\.(\d+)') { throw "Invalid semver in mmb.rc: $ver" }
+          $numVer = "$($Matches[1]),$($Matches[2]),$($Matches[3]),0"
+          if ($rc -notmatch "(?m)^\s*FILEVERSION\s+$([regex]::Escape($numVer))\s*$") {
+            throw "FILEVERSION does not match $numVer in mmb.rc"
+          }
+          if ($rc -notmatch "(?m)^\s*PRODUCTVERSION\s+$([regex]::Escape($numVer))\s*$") {
+            throw "PRODUCTVERSION does not match $numVer in mmb.rc"
+          }
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Run Clippy
-        run: cargo clippy --all-targets --release --locked -- -D warnings
+          $stateIr = Get-Content -Raw -Path ir/02_state_layout.ll
+          if ($stateIr -notmatch '@s_mmb_ver\s*=\s*[^[]+\[[^\]]+\]\s*\[([^\]]+)\]') {
+            throw "@s_mmb_ver not found in ir/02_state_layout.ll"
+          }
+          $codes = [regex]::Matches($Matches[1], 'i16\s+(-?\d+)') | ForEach-Object { [int]$_.Groups[1].Value }
+          if ($codes.Count -lt 2 -or $codes[-1] -ne 0) {
+            throw "@s_mmb_ver must be NUL-terminated in ir/02_state_layout.ll"
+          }
+          $decoded = -join ($codes[0..($codes.Count - 2)] | ForEach-Object { [char]$_ })
+          $expectedTip = "MMB $ver"
+          if ($decoded -cne $expectedTip) {
+            throw "@s_mmb_ver decoded to '$decoded', expected '$expectedTip'"
+          }
+          Write-Host "Version metadata verified: $ver"
 
       - name: Run tests
-        run: cargo test --release --locked
+        shell: pwsh
+        run: .\build.ps1 -Test
 
       - name: Build release
-        run: cargo build --release --locked
+        shell: pwsh
+        run: .\build.ps1
+
+      - name: Verify zero-CRT imports
+        shell: pwsh
+        run: |
+          if (-not (Test-Path build\mmb.exe)) { throw "build\mmb.exe was not produced" }
+          $readobj = Get-Command llvm-readobj.exe -ErrorAction SilentlyContinue
+          if ($readobj) {
+            $imports = & $readobj.Source --coff-imports build\mmb.exe
+            $bad = $imports | Select-String -Pattern 'vcruntime|ucrtbase|msvcrt|api-ms-win-crt' -CaseSensitive:$false
+            if ($bad) {
+              throw "Unexpected CRT DLL import detected:`n$($bad -join "`n")"
+            }
+            Write-Host "Zero-CRT check passed."
+          }
