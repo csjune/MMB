@@ -8,9 +8,9 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, REG_DWORD, REG_NOTIFY_CHANGE_LAST_SET, RRF_RT_REG_DWORD,
-    RegCloseKey, RegDeleteKeyValueW, RegGetValueW, RegNotifyChangeKeyValue, RegOpenKeyExW,
-    RegSetKeyValueW,
+    HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, REG_DWORD, REG_NOTIFY_CHANGE_LAST_SET, RRF_RT_REG_BINARY,
+    RRF_RT_REG_DWORD, RegCloseKey, RegDeleteKeyValueW, RegGetValueW, RegNotifyChangeKeyValue,
+    RegOpenKeyExW, RegSetKeyValueW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, HWND_BROADCAST, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
@@ -24,6 +24,10 @@ use super::wide_null;
 
 const THEME_REGISTRY_SUBKEY: &str =
     "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+const ACCENT_REGISTRY_SUBKEY: &str =
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
+const DEFAULT_DARK_ACCENT: [u8; 3] = [0x4c, 0xc2, 0xff];
+const DEFAULT_LIGHT_ACCENT: [u8; 3] = [0x00, 0x67, 0xc0];
 const THEME_SETTINGS: [&str; 5] = [
     "ImmersiveColorSet",
     "WindowsThemeElement",
@@ -160,6 +164,46 @@ fn load_menu_theme_api() -> Option<MenuThemeApi> {
 
 pub fn windows_main_dark_mode() -> Result<bool, WindowsIntegrationError> {
     Ok(windows_theme_state()?.system_dark_mode)
+}
+
+/// Returns the Windows Fluent accent RGB for the requested mode, reading the
+/// system's `AccentPalette` ramp (`Light2` for dark mode, `Dark1` for light
+/// mode) and falling back to Windows 11's default blue when unavailable.
+pub fn windows_accent_rgb(dark_mode: bool) -> [u8; 3] {
+    read_accent_palette()
+        .map(|palette| accent_rgb_from_palette(&palette, dark_mode))
+        .unwrap_or(if dark_mode {
+            DEFAULT_DARK_ACCENT
+        } else {
+            DEFAULT_LIGHT_ACCENT
+        })
+}
+
+fn read_accent_palette() -> Option<[u8; 32]> {
+    let subkey = wide_null(ACCENT_REGISTRY_SUBKEY);
+    let value_name = wide_null("AccentPalette");
+    let mut bytes = [0u8; 32];
+    let mut size = bytes.len() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            value_name.as_ptr(),
+            RRF_RT_REG_BINARY,
+            ptr::null_mut(),
+            bytes.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    (status == ERROR_SUCCESS && size as usize == bytes.len()).then_some(bytes)
+}
+
+fn accent_rgb_from_palette(palette: &[u8; 32], dark_mode: bool) -> [u8; 3] {
+    // AccentPalette stores 8 RGBA entries from lightest (index 0) to darkest (index 7):
+    // index 1 = AccentLight2 (Windows 11 dark mode accent),
+    // index 4 = AccentDark1 (Windows 11 light mode accent).
+    let offset = if dark_mode { 4 } else { 16 };
+    [palette[offset], palette[offset + 1], palette[offset + 2]]
 }
 
 pub fn next_windows_dark_mode() -> Result<bool, WindowsIntegrationError> {
@@ -456,7 +500,9 @@ fn update_per_user_system_parameters() {}
 mod tests {
     use std::collections::HashMap;
 
-    use super::{ThemeRegistry, theme_value_is_dark, update_theme_registry};
+    use super::{
+        ThemeRegistry, accent_rgb_from_palette, theme_value_is_dark, update_theme_registry,
+    };
 
     #[derive(Default)]
     struct FakeRegistry {
@@ -514,5 +560,15 @@ mod tests {
         assert!(!theme_value_is_dark(None));
         assert!(theme_value_is_dark(Some(0)));
         assert!(!theme_value_is_dark(Some(1)));
+    }
+
+    #[test]
+    fn accent_palette_picks_light2_for_dark_mode_and_dark1_for_light_mode() {
+        let mut palette = [0u8; 32];
+        palette[4..7].copy_from_slice(&[0x4c, 0xc2, 0xff]);
+        palette[16..19].copy_from_slice(&[0x00, 0x67, 0xc0]);
+
+        assert_eq!(accent_rgb_from_palette(&palette, true), [0x4c, 0xc2, 0xff]);
+        assert_eq!(accent_rgb_from_palette(&palette, false), [0x00, 0x67, 0xc0]);
     }
 }

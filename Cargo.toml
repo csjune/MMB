@@ -1,6 +1,6 @@
 [package]
 name = "mmb"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 build = "build.rs"
 description = "Multi Monitor Brightness"
@@ -8,20 +8,9 @@ license = "MIT"
 
 [dependencies]
 monbcon = "0.3"
-slint = { version = "1.18", default-features = false, features = [
-    "std",
-    "backend-winit",
-    "renderer-software",
-    "unstable-winit-030",
-    "system-tray",
-    "compat-1-2",
-] }
-# Not used directly: Slint decodes images with this crate, and enabling only
-# the ICO decoder here lets it load the embedded icons without pulling in
-# every format that Slint's `image-default-formats` would add.
-image = { version = "0.25", default-features = false, features = ["ico"] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_System_Diagnostics_Debug",
@@ -35,10 +24,10 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [build-dependencies]
-slint-build = "1.18"
 winresource = "0.1.31"
 
 [profile.release]
+opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true

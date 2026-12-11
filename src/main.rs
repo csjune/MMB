@@ -8,6 +8,7 @@ mod monitor_worker;
 mod notify;
 mod popup;
 mod popup_layout;
+mod popup_render;
 mod theme_worker;
 mod windows_integration;
 
@@ -19,10 +20,6 @@ use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
-#[cfg(windows)]
-use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
-use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, Timer, TimerMode};
-
 use icons::Icons;
 use log::log;
 use monbcon::{ApplyReport, BrightnessUpdate, RefreshResult};
@@ -30,10 +27,13 @@ use monitor_requests::{MonitorRequests, Recovery, RefreshDecision, Timeout};
 use monitor_state::{MonitorState, WheelAccumulator, brightness_after_scroll};
 use monitor_worker::{MonitorEvent, MonitorWorker};
 use notify::Notify;
-use popup::PopupController;
+use popup::{PopupController, PopupError, PopupEvent, PopupInitState, PopupWindow};
+use popup_layout::PopupPlacement;
 use theme_worker::{ThemeEvent, ThemeWorker};
-
-slint::include_modules!();
+use windows_integration::{
+    TIMER_MONITOR_TIMEOUT, TIMER_OUTSIDE_CLICK, TrayError, TrayHost, post_to_ui_thread,
+    quit_event_loop,
+};
 
 thread_local! {
     /// The UI thread's controller, for callbacks that background threads
@@ -43,7 +43,7 @@ thread_local! {
 
 /// Runs `action` with the controller on the UI thread. Callable from any thread.
 fn run_on_app(action: impl FnOnce(&Rc<AppController>) + Send + 'static) {
-    let _ = slint::invoke_from_event_loop(move || {
+    post_to_ui_thread(move || {
         if let Some(app) = APP.with(|app| app.borrow().upgrade()) {
             action(&app);
         }
@@ -95,38 +95,27 @@ fn main() {
 }
 
 fn run_app() -> Result<(), Box<dyn Error>> {
-    let backend = slint::BackendSelector::new()
-        .backend_name("winit".into())
-        .renderer_name("software".into());
-    #[cfg(windows)]
-    let backend = backend.with_winit_window_attributes_hook(|attributes| {
-        attributes
-            .with_skip_taskbar(true)
-            .with_undecorated_shadow(true)
-    });
-    backend.select()?;
-
+    windows_integration::enable_dpi_awareness();
     let app = AppController::new()?;
     app.show_tray()?;
     app.request_refresh();
-    slint::run_event_loop()?;
+    app.run();
     Ok(())
 }
 
 struct AppController {
+    tray: Rc<TrayHost>,
     popup: Rc<PopupController>,
     monitor_state: RefCell<MonitorState>,
     monitor_worker: RefCell<MonitorWorker>,
     theme_worker: ThemeWorker,
-    monitor_timeout_timer: Timer,
     requests: RefCell<MonitorRequests>,
     refreshing: Cell<bool>,
     sync_all: Cell<bool>,
     tray_wheel: RefCell<WheelAccumulator>,
-    status_message: RefCell<SharedString>,
+    status_message: RefCell<String>,
     theme_change_in_flight: Cell<bool>,
     dark_mode: Cell<bool>,
-    tray: TrayIcon,
     icons: Icons,
 }
 
@@ -135,9 +124,10 @@ impl AppController {
         let icons = Icons::load();
         let initial_dark_mode = windows_integration::windows_main_dark_mode()?;
         windows_integration::set_process_menu_dark_mode(initial_dark_mode);
-        let tray = TrayIcon::new()?;
-        tray.set_app_version(env!("CARGO_PKG_VERSION").into());
-        tray.set_app_icon(icons.tray(initial_dark_mode));
+        let tray = Rc::new(TrayHost::new(
+            icons.tray(initial_dark_mode),
+            format_tray_tooltip(""),
+        )?);
 
         let mouse_watcher = windows_integration::GlobalMouseWatcher::new(
             app_notifier(|app| app.popup.poll_outside_click()),
@@ -155,22 +145,22 @@ impl AppController {
             log!("failed to install outside-click watcher: {error}; using polling fallback");
             windows_integration::GlobalMouseWatcher::polling()
         });
+        let popup = PopupController::new(Rc::clone(&tray), mouse_watcher);
         let app = Rc::new(Self {
-            popup: PopupController::new(mouse_watcher),
+            tray,
+            popup,
             monitor_state: RefCell::new(MonitorState::new()),
             monitor_worker: RefCell::new(MonitorWorker::new(app_notifier(
                 AppController::drain_monitor_events,
             ))),
             theme_worker: ThemeWorker::new(app_notifier(|app| app.drain_theme_events())),
-            monitor_timeout_timer: Timer::default(),
             requests: RefCell::new(MonitorRequests::new()),
             refreshing: Cell::new(false),
             sync_all: Cell::new(true),
             tray_wheel: RefCell::new(WheelAccumulator::default()),
-            status_message: RefCell::new(SharedString::default()),
+            status_message: RefCell::new(String::new()),
             theme_change_in_flight: Cell::new(false),
             dark_mode: Cell::new(initial_dark_mode),
-            tray,
             icons,
         });
         // Posted callbacks only run once the event loop starts, so none of
@@ -181,61 +171,77 @@ impl AppController {
     }
 
     fn install_handlers(self: &Rc<Self>) {
-        self.tray
-            .on_toggle_window(app_callback!(self, |app, from_menu| {
+        self.tray.set_handlers(
+            app_callback!(self, |app, from_menu| {
                 if !from_menu && !app.popup.should_toggle_on_tray_click() {
                     return;
                 }
                 if let Err(error) = app.toggle_popup() {
                     log!("failed to toggle popup: {error}");
                 }
-            }));
-
-        self.tray.on_quit_requested(|| {
-            slint::quit_event_loop().ok();
-        });
+            }),
+            quit_event_loop,
+            app_callback!(self, |app, timer_id| {
+                match timer_id {
+                    TIMER_MONITOR_TIMEOUT => {
+                        app.tray.stop_timer(TIMER_MONITOR_TIMEOUT);
+                        app.check_monitor_timeout();
+                    }
+                    TIMER_OUTSIDE_CLICK => {
+                        app.popup.poll_outside_click();
+                    }
+                    _ => {}
+                }
+            }),
+            app_callback!(self, |app| {
+                app.popup.release_if_hidden();
+            }),
+        );
     }
 
-    fn show_tray(&self) -> Result<(), slint::PlatformError> {
+    fn show_tray(&self) -> Result<(), TrayError> {
         self.tray.show()
     }
 
-    fn create_popup(self: &Rc<Self>) -> Result<MainWindow, slint::PlatformError> {
-        let popup = MainWindow::new()?;
-        let state = self.monitor_state.borrow();
-        popup.set_app_icon(self.icons.app.clone());
-        popup.set_monitors(ModelRc::new(state.model()));
-        popup.set_has_monitors(state.has_monitors());
-        popup.set_dark_mode(self.dark_mode.get());
-        popup.set_refreshing(self.refreshing.get());
-        popup.set_sync_all(self.sync_all.get());
-        popup.set_theme_changing(self.theme_change_in_flight.get());
-        popup.set_status_message(self.status_message.borrow().clone());
-        drop(state);
-        let app = Rc::downgrade(self);
-        popup.window().on_close_requested(move || {
-            if let Some(app) = app.upgrade() {
-                app.popup.closed();
-            }
-            CloseRequestResponse::HideWindow
-        });
-
-        popup.on_brightness_changed(app_callback!(self, |app, monitor_id, value| {
-            app.update_brightness(monitor_id, value.round() as i32)
-        }));
-        popup.on_brightness_scrolled(app_callback!(self, |app, monitor_id, delta| {
-            app.scroll_brightness(monitor_id, delta)
-        }));
-        popup.on_sync_all_changed(app_callback!(self, |app, sync_all| {
-            app.sync_all.set(sync_all)
-        }));
-        popup.on_refresh_requested(app_callback!(self, |app| app.request_refresh()));
-        popup.on_theme_toggle_requested(app_callback!(self, |app| app.toggle_windows_theme()));
-
-        Ok(popup)
+    fn run(&self) {
+        self.tray.run_event_loop();
     }
 
-    fn toggle_popup(self: &Rc<Self>) -> Result<(), slint::PlatformError> {
+    fn create_popup(
+        self: &Rc<Self>,
+        placement: PopupPlacement,
+        accent_rgb: [u8; 3],
+    ) -> Result<PopupWindow, PopupError> {
+        let init = PopupInitState {
+            app_icon_large: self.icons.app_large.as_raw(),
+            app_icon_small: self.icons.app_small.as_raw(),
+            monitors: self.monitor_state.borrow().entries().to_vec(),
+            dark_mode: self.dark_mode.get(),
+            accent_rgb,
+            sync_all: self.sync_all.get(),
+            refreshing: self.refreshing.get(),
+            theme_changing: self.theme_change_in_flight.get(),
+            status_message: self.status_message.borrow().clone(),
+            placement,
+        };
+        let on_event = Rc::new(app_callback!(self, |app, event| {
+            match event {
+                PopupEvent::Closed => app.popup.closed(),
+                PopupEvent::BrightnessChanged(monitor_id, value) => {
+                    app.update_brightness(monitor_id, value);
+                }
+                PopupEvent::BrightnessScrolled(monitor_id, delta) => {
+                    app.scroll_brightness(monitor_id, delta);
+                }
+                PopupEvent::SyncAllChanged(sync_all) => app.sync_all.set(sync_all),
+                PopupEvent::RefreshRequested => app.request_refresh(),
+                PopupEvent::ThemeToggleRequested => app.toggle_windows_theme(),
+            }
+        }));
+        PopupWindow::new(init, on_event)
+    }
+
+    fn toggle_popup(self: &Rc<Self>) -> Result<(), PopupError> {
         if self.popup.is_open() {
             self.popup.hide();
             return Ok(());
@@ -250,20 +256,28 @@ impl AppController {
             }
         }
 
+        let dark_mode = self.dark_mode.get();
+        let accent_rgb = windows_integration::windows_accent_rgb(dark_mode);
         let monitor_count = self.monitor_state.borrow().monitor_count();
-        self.popup.open(monitor_count, || self.create_popup())
+        self.popup
+            .open(monitor_count, dark_mode, accent_rgb, |placement| {
+                self.create_popup(placement, accent_rgb)
+            })
     }
 
-    fn update_brightness(self: &Rc<Self>, monitor_id: SharedString, value: i32) {
+    fn update_brightness(self: &Rc<Self>, monitor_id: String, value: i32) {
         let sync_all = self.sync_all.get();
-        if self.update_monitor_state(|state| {
-            state.update_brightness(monitor_id.as_str(), value, sync_all)
-        }) {
+        let changed =
+            self.monitor_state
+                .borrow_mut()
+                .update_brightness(monitor_id.as_str(), value, sync_all);
+        if changed {
+            self.sync_monitor_views();
             self.apply_immediately();
         }
     }
 
-    fn scroll_brightness(self: &Rc<Self>, monitor_id: SharedString, steps: i32) {
+    fn scroll_brightness(self: &Rc<Self>, monitor_id: String, steps: i32) {
         let current = self
             .monitor_state
             .borrow()
@@ -281,17 +295,26 @@ impl AppController {
             return;
         }
         let sync_all = self.sync_all.get();
-        if self.update_monitor_state(|state| state.scroll_all(steps, sync_all)) {
+        let changed = self.monitor_state.borrow_mut().scroll_all(steps, sync_all);
+        if changed {
+            self.sync_monitor_views();
             self.apply_immediately();
         }
     }
 
-    /// Changes the monitor state and keeps the tray tooltip in step with it.
+    /// Changes the monitor state and keeps the tray tooltip and open popup in
+    /// step with it.
     fn update_monitor_state<R>(&self, update: impl FnOnce(&mut MonitorState) -> R) -> R {
         let result = update(&mut self.monitor_state.borrow_mut());
-        let summary = self.monitor_state.borrow().brightness_summary();
-        self.tray.set_brightness_summary(summary.into());
+        self.sync_monitor_views();
         result
+    }
+
+    fn sync_monitor_views(&self) {
+        let state = self.monitor_state.borrow();
+        let summary = state.brightness_summary();
+        self.tray.set_tooltip(format_tray_tooltip(&summary));
+        self.popup.with(|popup| popup.set_monitors(state.entries()));
     }
 
     /// Applies pending brightness changes now, or as soon as the worker
@@ -405,17 +428,16 @@ impl AppController {
     }
 
     /// Wakes up when the oldest running worker request would time out.
-    fn arm_monitor_timeout(self: &Rc<Self>) {
+    fn arm_monitor_timeout(&self) {
         let deadline = self.requests.borrow().next_deadline();
         let Some(deadline) = deadline else {
-            self.monitor_timeout_timer.stop();
+            self.tray.stop_timer(TIMER_MONITOR_TIMEOUT);
             return;
         };
 
-        self.monitor_timeout_timer.start(
-            TimerMode::SingleShot,
+        self.tray.start_timer(
+            TIMER_MONITOR_TIMEOUT,
             deadline.saturating_duration_since(Instant::now()),
-            app_callback!(self, |app| app.check_monitor_timeout()),
         );
     }
 
@@ -482,12 +504,7 @@ impl AppController {
             }
         }
 
-        let (has_monitors, monitor_count) = {
-            let state = self.monitor_state.borrow();
-            (state.has_monitors(), state.monitor_count())
-        };
-        self.popup
-            .with(|popup| popup.set_has_monitors(has_monitors));
+        let monitor_count = self.monitor_state.borrow().monitor_count();
         self.popup.relayout(monitor_count);
 
         let follow_up = self.requests.borrow_mut().complete_refresh();
@@ -539,7 +556,7 @@ impl AppController {
         self.monitor_worker.replace(MonitorWorker::new(app_notifier(
             AppController::drain_monitor_events,
         )));
-        self.monitor_timeout_timer.stop();
+        self.tray.stop_timer(TIMER_MONITOR_TIMEOUT);
         self.set_refreshing(false);
         self.set_status_message(status_message);
 
@@ -548,14 +565,16 @@ impl AppController {
             self.request_refresh_with_status(false);
         } else {
             self.update_monitor_state(MonitorState::clear);
-            self.popup.with(|popup| popup.set_has_monitors(false));
             self.popup.relayout(0);
         }
     }
 
     fn set_status_message(&self, message: &str) {
-        let message: SharedString = message.into();
-        self.status_message.replace(message.clone());
+        {
+            let mut slot = self.status_message.borrow_mut();
+            slot.clear();
+            slot.push_str(message);
+        }
         self.popup.with(|popup| popup.set_status_message(message));
     }
 
@@ -618,11 +637,33 @@ impl AppController {
             return;
         }
         windows_integration::set_process_menu_dark_mode(dark_mode);
-        self.update_tray_icon(dark_mode);
-        self.popup.with(|popup| popup.set_dark_mode(dark_mode));
+        self.tray.set_icon(self.icons.tray(dark_mode));
+        let accent_rgb = windows_integration::windows_accent_rgb(dark_mode);
+        self.popup
+            .with(|popup| popup.set_dark_mode(dark_mode, accent_rgb));
     }
+}
 
-    fn update_tray_icon(&self, dark_mode: bool) {
-        self.tray.set_app_icon(self.icons.tray(dark_mode));
+fn format_tray_tooltip(brightness_summary: &str) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    if brightness_summary.is_empty() {
+        format!("MMB {version}")
+    } else {
+        format!("MMB {version}\n{brightness_summary}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_tray_tooltip;
+
+    #[test]
+    fn tray_tooltip_includes_version_and_optional_summary() {
+        let version = env!("CARGO_PKG_VERSION");
+        assert_eq!(format_tray_tooltip(""), format!("MMB {version}"));
+        assert_eq!(
+            format_tray_tooltip("Brightness: 70%"),
+            format!("MMB {version}\nBrightness: 70%")
+        );
     }
 }

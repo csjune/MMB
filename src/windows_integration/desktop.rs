@@ -7,7 +7,8 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::Diagnostics::Debug::OutputDebugStringW;
 use windows_sys::Win32::UI::HiDpi::{
-    GetDpiForMonitor, GetDpiForSystem, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, GetDpiForSystem,
+    GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -15,6 +16,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::{IconSizes, WorkArea, wide_null};
+
+pub fn enable_dpi_awareness() {
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
 
 pub fn work_area_near_cursor() -> Option<WorkArea> {
     let mut point = POINT { x: 0, y: 0 };
@@ -66,6 +73,11 @@ pub fn icon_sizes() -> IconSizes {
         small: metric(SM_CXSMICON).unwrap_or(16).max(16),
         large: metric(SM_CXICON).unwrap_or(32).max(32),
     }
+}
+
+pub fn system_scale_factor() -> f32 {
+    let dpi = unsafe { GetDpiForSystem() };
+    if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 }
 }
 
 pub fn debug_output(message: &str) {

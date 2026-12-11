@@ -9,13 +9,10 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/app.ico");
     println!("cargo:rerun-if-changed=assets/tray-light.ico");
     println!("cargo:rerun-if-changed=assets/tray-dark.ico");
-    println!("cargo:rerun-if-changed=ui/app.slint");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         compile_windows_resource().expect("failed to compile Windows resources");
     }
-
-    slint_build::compile("ui/app.slint").expect("failed to compile Slint UI");
 }
 
 fn compile_windows_resource() -> io::Result<()> {

@@ -1,17 +1,20 @@
 use std::collections::HashMap;
-use std::rc::Rc;
 
-use slint::{Model, VecModel};
-
-use crate::MonitorEntry;
 use monbcon::{ApplyReport, BrightnessUpdate, MonitorId, MonitorSnapshot};
 
 const TOOLTIP_NAME_MAX_CHARS: usize = 24;
 const TOOLTIP_SUMMARY_MAX_CHARS: usize = 110;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MonitorEntry {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) brightness: i32,
+}
+
 pub(crate) struct MonitorState {
     generation: u64,
-    model: Rc<VecModel<MonitorEntry>>,
+    entries: Vec<MonitorEntry>,
     confirmed: HashMap<MonitorId, i32>,
     pending: HashMap<MonitorId, i32>,
 }
@@ -20,14 +23,14 @@ impl MonitorState {
     pub(crate) fn new() -> Self {
         Self {
             generation: 0,
-            model: Rc::new(VecModel::from(Vec::new())),
+            entries: Vec::new(),
             confirmed: HashMap::new(),
             pending: HashMap::new(),
         }
     }
 
-    pub(crate) fn model(&self) -> Rc<VecModel<MonitorEntry>> {
-        Rc::clone(&self.model)
+    pub(crate) fn entries(&self) -> &[MonitorEntry] {
+        &self.entries
     }
 
     pub(crate) fn replace_snapshots(&mut self, generation: u64, snapshots: Vec<MonitorSnapshot>) {
@@ -35,11 +38,11 @@ impl MonitorState {
             .iter()
             .map(|monitor| (monitor.id.clone(), monitor.brightness))
             .collect();
-        let entries: Vec<MonitorEntry> = snapshots
+        let entries = snapshots
             .into_iter()
             .map(|monitor| MonitorEntry {
-                id: monitor.id.as_str().into(),
-                name: monitor.name.into(),
+                id: monitor.id.as_str().to_owned(),
+                name: monitor.name,
                 brightness: monitor.brightness,
             })
             .collect();
@@ -47,7 +50,7 @@ impl MonitorState {
         self.generation = generation;
         self.confirmed = confirmed;
         self.pending.clear();
-        self.model.set_vec(entries);
+        self.entries = entries;
     }
 
     pub(crate) fn update_brightness(
@@ -60,7 +63,7 @@ impl MonitorState {
         let mut changed = false;
 
         if sync_all {
-            for row in 0..self.model.row_count() {
+            for row in 0..self.entries.len() {
                 if self.set_row_brightness(row, value) {
                     changed = true;
                 }
@@ -76,20 +79,17 @@ impl MonitorState {
     /// With sync enabled all monitors follow the first one; otherwise each
     /// monitor steps from its own value.
     pub(crate) fn scroll_all(&mut self, steps: i32, sync_all: bool) -> bool {
-        let Some(first) = self.model.row_data(0) else {
+        let Some(first) = self.entries.first() else {
             return false;
         };
         let synced_value = brightness_after_scroll(first.brightness, steps);
         let mut changed = false;
 
-        for row in 0..self.model.row_count() {
+        for row in 0..self.entries.len() {
             let value = if sync_all {
                 synced_value
             } else {
-                let Some(entry) = self.model.row_data(row) else {
-                    continue;
-                };
-                brightness_after_scroll(entry.brightness, steps)
+                brightness_after_scroll(self.entries[row].brightness, steps)
             };
             if self.set_row_brightness(row, value) {
                 changed = true;
@@ -102,19 +102,20 @@ impl MonitorState {
     /// Short brightness description for the tray tooltip, which Windows
     /// truncates to 127 characters.
     pub(crate) fn brightness_summary(&self) -> String {
-        let entries: Vec<MonitorEntry> = self.model.iter().collect();
-        let Some(first) = entries.first() else {
+        let Some(first) = self.entries.first() else {
             return String::new();
         };
 
-        if entries
+        if self
+            .entries
             .iter()
             .all(|entry| entry.brightness == first.brightness)
         {
             return format!("Brightness: {}%", first.brightness);
         }
 
-        let lines: Vec<String> = entries
+        let lines: Vec<String> = self
+            .entries
             .iter()
             .map(|entry| {
                 format!(
@@ -160,12 +161,8 @@ impl MonitorState {
             let Some(row) = self.row_for_monitor(update.id.as_str()) else {
                 continue;
             };
-            let Some(mut entry) = self.model.row_data(row) else {
-                continue;
-            };
-            if entry.brightness == update.value {
-                entry.brightness = confirmed;
-                self.model.set_row_data(row, entry);
+            if self.entries[row].brightness == update.value {
+                self.entries[row].brightness = confirmed;
             }
         }
     }
@@ -197,23 +194,15 @@ impl MonitorState {
             let Some(row) = self.row_for_monitor(outcome.id.as_str()) else {
                 continue;
             };
-            let Some(mut entry) = self.model.row_data(row) else {
-                continue;
-            };
 
-            if entry.brightness == outcome.requested
+            if self.entries[row].brightness == outcome.requested
                 && let Some(effective) = outcome.effective
             {
-                entry.brightness = effective;
-                self.model.set_row_data(row, entry);
+                self.entries[row].brightness = effective;
             }
         }
 
         errors
-    }
-
-    pub(crate) fn has_monitors(&self) -> bool {
-        self.model.row_count() > 0
     }
 
     pub(crate) fn has_pending(&self) -> bool {
@@ -221,25 +210,22 @@ impl MonitorState {
     }
 
     pub(crate) fn monitor_count(&self) -> usize {
-        self.model.row_count()
+        self.entries.len()
     }
 
     pub(crate) fn brightness_for_monitor(&self, monitor_id: &str) -> Option<i32> {
         self.row_for_monitor(monitor_id)
-            .and_then(|row| self.model.row_data(row))
-            .map(|entry| entry.brightness)
+            .map(|row| self.entries[row].brightness)
     }
 
     fn row_for_monitor(&self, monitor_id: &str) -> Option<usize> {
-        (0..self.model.row_count()).find(|&row| {
-            self.model
-                .row_data(row)
-                .is_some_and(|entry| entry.id.as_str() == monitor_id)
-        })
+        self.entries
+            .iter()
+            .position(|entry| entry.id.as_str() == monitor_id)
     }
 
     fn set_row_brightness(&mut self, row: usize, value: i32) -> bool {
-        let Some(mut entry) = self.model.row_data(row) else {
+        let Some(entry) = self.entries.get_mut(row) else {
             return false;
         };
         if entry.brightness == value {
@@ -247,7 +233,6 @@ impl MonitorState {
         }
         entry.brightness = value;
         let monitor_id = MonitorId::new(entry.id.as_str());
-        self.model.set_row_data(row, entry);
         self.pending.insert(monitor_id, value);
         true
     }
@@ -345,8 +330,6 @@ impl WheelAccumulator {
 
 #[cfg(test)]
 mod tests {
-    use slint::Model;
-
     use super::{MonitorState, WheelAccumulator, brightness_after_scroll};
     use monbcon::{ApplyError, ApplyOutcome, ApplyReport, MonitorId, MonitorSnapshot};
 
@@ -426,7 +409,11 @@ mod tests {
     }
 
     fn brightness_values(state: &MonitorState) -> Vec<i32> {
-        state.model().iter().map(|entry| entry.brightness).collect()
+        state
+            .entries()
+            .iter()
+            .map(|entry| entry.brightness)
+            .collect()
     }
 
     #[test]
@@ -479,7 +466,7 @@ mod tests {
         let errors = state.reconcile_apply_report(failed_report(1, id, 75, 40));
 
         assert_eq!(errors.len(), 1);
-        assert_eq!(state.model().row_data(0).unwrap().brightness, 40);
+        assert_eq!(state.entries()[0].brightness, 40);
     }
 
     #[test]
@@ -493,7 +480,7 @@ mod tests {
 
         state.reconcile_apply_report(failed_report(1, id, 75, 40));
 
-        assert_eq!(state.model().row_data(0).unwrap().brightness, 80);
+        assert_eq!(state.entries()[0].brightness, 80);
     }
 
     #[test]
@@ -506,7 +493,7 @@ mod tests {
 
         state.restore_unsent(&updates);
 
-        assert_eq!(state.model().row_data(0).unwrap().brightness, 40);
+        assert_eq!(state.entries()[0].brightness, 40);
     }
 
     #[test]
@@ -517,7 +504,7 @@ mod tests {
 
         state.reconcile_apply_report(failed_report(1, id, 60, 20));
 
-        assert_eq!(state.model().row_data(0).unwrap().brightness, 60);
+        assert_eq!(state.entries()[0].brightness, 60);
     }
 
     #[test]
