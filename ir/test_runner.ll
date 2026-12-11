@@ -301,7 +301,7 @@ define internal i1 @test_1_runtime() {
   %ok4 = icmp ne i32 %e3, 0
   %fl = call i32 @mmb_floor_i32(float -1.25)
   %cl = call i32 @mmb_ceil_i32(float 1.25)
-  %rn = call i32 @mmb_round_i32(float 2.6)
+  %rn = call i32 @mmb_round_i32(float 0x4004CCCCC0000000) ; 2.6f
   %ok5 = icmp eq i32 %fl, -2
   %ok6 = icmp eq i32 %cl, 2
   %ok7 = icmp eq i32 %rn, 3
