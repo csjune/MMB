@@ -16,10 +16,17 @@ Multi Monitor Brightness is a Windows tray app for adjusting monitor brightness 
 ## Requirements
 
 - Windows
-- Segoe Fluent Icons font
+- Segoe Fluent Icons font (falls back to Segoe MDL2 Assets)
+- Build toolchain: LLVM (`clang`, `lld-link`) and Windows SDK (`rc.exe`, x64 `.lib`s)
 
 ## Build
 
+100% pure LLVM IR (zero Rust, zero Cargo, zero CRT). Each `ir/*.ll` module is assembled into LLVM bitcode (`.bc`) and full-LTO-linked via `lld-link` directly into `build\mmb.exe`.
+
 ```powershell
-cargo build --release --locked
+# Run unit & hardware integration tests
+.\build.ps1 -Test
+
+# Build release binary (build\mmb.exe)
+.\build.ps1
 ```
