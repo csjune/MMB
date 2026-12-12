@@ -43,7 +43,7 @@
 }
 
 ; ============================================================================
-; Stubs for 07_tray_main.ll callbacks (not linked into mmb_test.exe)
+; Stubs for tray_main.ll callbacks (not linked into mmb_test.exe)
 ; ============================================================================
 
 define dso_local void @app_post_wake(i32 %k, i32 %a1, i32 %a2, i32 %a3) { ret void }

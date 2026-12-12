@@ -1,4 +1,4 @@
-; 02_state_layout.ll -- Monitor state, 5% snap scroll, WheelAccumulator,
+; state_layout.ll -- Monitor state, 5% snap scroll, WheelAccumulator,
 ; tooltip formatter, worker request tracker, and popup layout/hit-testing.
 
 %struct.Rect = type { i32, i32, i32, i32 }

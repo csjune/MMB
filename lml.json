@@ -7,18 +7,18 @@
   "rc": "mmb.rc",
   "out": "build/mmb.exe",
   "sources": [
-    "ir/02_state_layout.ll",
-    "ir/03_theme_hook.ll",
-    "ir/04_monitors.ll",
-    "ir/05_render.ll",
-    "ir/06_popup.ll",
-    "ir/07_tray_main.ll"
+    "ir/state_layout.ll",
+    "ir/theme_hook.ll",
+    "ir/monitors.ll",
+    "ir/render.ll",
+    "ir/popup.ll",
+    "ir/tray_main.ll"
   ],
   "testSources": [
     "ir/test_runner.ll"
   ],
   "testExclude": [
-    "ir/07_tray_main.ll"
+    "ir/tray_main.ll"
   ],
   "winLibs": [
     "kernel32.lib",

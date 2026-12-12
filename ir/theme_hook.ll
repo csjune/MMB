@@ -1,10 +1,10 @@
-; 03_theme_hook.ll -- Single-instance lock wrapper, Windows theme toggle helper
+; theme_hook.ll -- Single-instance lock wrapper, Windows theme toggle helper
 ; & watcher threads, and low-level mouse hook (outside-click + notification-area
 ; wheel) with polling fallback. Common platform primitives come from lml/win.
 
 %struct.Point = type { i32, i32 }
 
-; Wake event kinds shared with 07_tray_main.ll
+; Wake event kinds shared with tray_main.ll
 ; 1 = WAKE_OUTSIDE_CLICK
 ; 2 = WAKE_TRAY_WHEEL (a1=x, a2=y, a3=delta)
 ; 3 = WAKE_THEME_CHANGED (a1=dark)

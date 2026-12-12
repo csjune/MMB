@@ -1,4 +1,4 @@
-; 07_tray_main.ll -- System tray host (MmbTrayWindow, Shell_NotifyIconW,
+; tray_main.ll -- System tray host (MmbTrayWindow, Shell_NotifyIconW,
 ; TaskbarCreated recovery, dark/light context menu, timers, cross-thread
 ; wakeup queue), AppController orchestration, and WinMainCRTStartup.
 
@@ -32,7 +32,7 @@
 %struct.LmlTray = type { ptr, i32, i32, i32, i32, ptr, [128 x i16] }
 
 ; ============================================================================
-; External globals & functions from 01..06
+; External globals & functions from lml/core and ir/*.ll
 ; ============================================================================
 
 @g_monitor_count = external global i32
@@ -40,7 +40,7 @@
 @g_refresh_in_flight = external global i32
 @g_refresh_coalesced = external global i32
 
-; 01_runtime.ll
+; lml/core
 declare void @lml_free(ptr)
 declare ptr @memset(ptr, i32, i64)
 declare ptr @memcpy(ptr, ptr, i64)
@@ -48,7 +48,7 @@ declare i32 @lml_iclamp(i32, i32, i32)
 declare i32 @lml_wstr_copy(ptr, i32, ptr)
 declare i32 @lml_wstr_eq(ptr, ptr)
 
-; 02_state_layout.ll
+; state_layout.ll
 declare i32 @state_brightness_after_scroll(i32, i32)
 declare i32 @wheel_accumulate(ptr, i32)
 declare void @state_replace_snapshots(i64, ptr, i32)
@@ -89,14 +89,14 @@ declare i32 @lml_tray_remove(ptr)
 declare i32 @lml_tray_get_rect(ptr, ptr)
 declare i32 @lml_tray_register_taskbar_msg(ptr)
 
-; 03_theme_hook.ll
+; theme_hook.ll
 declare i32 @single_instance_acquire()
 declare i32 @theme_run_helper_if_requested()
 declare void @theme_start_workers()
 declare void @theme_request_toggle()
 declare void @mouse_watcher_init()
 
-; 04_monitors.ll
+; monitors.ll
 declare i32 @monitor_worker_start()
 declare void @monitor_worker_stop()
 declare i32 @monitor_worker_restart()
@@ -105,7 +105,7 @@ declare i32 @monitor_worker_send_apply(i64, ptr, i32)
 declare i32 @monitor_worker_send_apply_then_refresh(i64, ptr, i32)
 declare ptr @monitor_worker_try_recv(ptr)
 
-; 06_popup.ll
+; popup.ll
 declare void @popup_set_icons(ptr, ptr)
 declare i32 @popup_is_open()
 declare i32 @popup_should_toggle_on_tray_click()
@@ -948,7 +948,7 @@ done:
 }
 
 ; ============================================================================
-; Popup Callbacks (called from 06_popup.ll)
+; Popup Callbacks (called from popup.ll)
 ; ============================================================================
 
 define dso_local void @app_on_popup_closed() minsize optsize {

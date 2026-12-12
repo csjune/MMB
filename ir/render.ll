@@ -1,9 +1,9 @@
-; 05_render.ll -- Pure Win32 GDI renderer for the brightness popup.
+; render.ll -- Pure Win32 GDI renderer for the brightness popup.
 ; Analytical SDF antialiasing into a 32-bit top-down DIB section + native
 ; ClearType DrawTextW + single flicker-free BitBlt. Zero Direct2D/D3D/DXGI.
 
 ; ============================================================================
-; Shared types (must match 01_runtime.ll / 02_state_layout.ll)
+; Shared types (must match lml/core / state_layout.ll)
 ; ============================================================================
 
 %struct.Rect = type { i32, i32, i32, i32 }
@@ -33,7 +33,7 @@
 }
 %struct.MonitorItem = type { [160 x i16], [128 x i16], i32, i32, i32, i32 }
 
-; Passed from 06_popup.ll into render_paint
+; Passed from popup.ll into render_paint
 ; 0: monitors_ptr, 1: monitor_count, 2: dark_mode, 3: accent_rgb (0x00RRGGBB),
 ; 4: sync_all, 5: refreshing, 6: theme_changing, 7: status_ptr (UTF-16),
 ; 8: scroll_offset, 9: hovered_kind, 10: hovered_idx, 11: pressed_kind,

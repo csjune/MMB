@@ -1,4 +1,4 @@
-; 06_popup.ll -- Lazy Win32 WS_POPUP brightness window & PopupController.
+; popup.ll -- Lazy Win32 WS_POPUP brightness window & PopupController.
 ; Handles DWM rounded corners/dark mode, DPI changes, mouse drag/hover/wheel,
 ; scrollbar drag, full keyboard navigation, outside-click dismissal, and
 ; lazy window/GDI teardown when hidden.
@@ -84,7 +84,7 @@ declare void @render_destroy()
 declare void @render_resize(i32, i32)
 declare void @render_paint(ptr, i32, i32, float, ptr, ptr)
 
-; App/tray callbacks defined in 07_tray_main.ll (stubbed in test_runner.ll)
+; App/tray callbacks defined in tray_main.ll (stubbed in test_runner.ll)
 declare void @app_on_popup_closed()
 declare void @app_on_brightness_changed(ptr, i32)
 declare void @app_on_brightness_scrolled(ptr, i32)

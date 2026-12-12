@@ -1,8 +1,8 @@
-; 04_monitors.ll -- Monitor discovery & brightness control (QueryDisplayConfig,
+; monitors.ll -- Monitor discovery & brightness control (QueryDisplayConfig,
 ; pure COM WMI, DDC/CI via dxva2.dll) and background monitor worker thread.
 
 ; ============================================================================
-; Shared types (must match 01_runtime.ll / 02_state_layout.ll)
+; Shared types (must match lml/core / state_layout.ll)
 ; ============================================================================
 
 ; 0: id[160], 1: name[128], 2: pnp_id[160], 3: wmi_path[256]
@@ -119,7 +119,7 @@
 }
 
 ; ============================================================================
-; External declarations (01_runtime.ll & Win32 / COM / DXVA2)
+; External declarations (lml/core & Win32 / COM / DXVA2)
 ; ============================================================================
 
 declare ptr @lml_alloc_zero(i64)
@@ -138,7 +138,7 @@ declare i32 @wstr_append_u32(ptr, i32, i32)
 declare void @wstr_normalize_pnp(ptr)
 declare void @lml_wstr_trim_inplace(ptr)
 
-; Defined in 07_tray_main.ll (stubbed in test_runner.ll)
+; Defined in tray_main.ll (stubbed in test_runner.ll)
 declare void @app_post_wake(i32, i32, i32, i32)
 
 declare dllimport i32 @GetLastError()
