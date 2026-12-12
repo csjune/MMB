@@ -1,6 +1,7 @@
 # Build output
 /build/
 /dist/
+/.lml/
 
 # Local Codex workspace metadata
 /.agents/

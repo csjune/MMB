@@ -1,0 +1,44 @@
+{
+  "name": "mmb",
+  "version": "0.5.0",
+  "platforms": ["windows"],
+  "subsystem": "windows",
+  "entry": "WinMainCRTStartup",
+  "rc": "mmb.rc",
+  "out": "build/mmb.exe",
+  "sources": [
+    "ir/02_state_layout.ll",
+    "ir/03_theme_hook.ll",
+    "ir/04_monitors.ll",
+    "ir/05_render.ll",
+    "ir/06_popup.ll",
+    "ir/07_tray_main.ll"
+  ],
+  "testSources": [
+    "ir/test_runner.ll"
+  ],
+  "testExclude": [
+    "ir/07_tray_main.ll"
+  ],
+  "winLibs": [
+    "kernel32.lib",
+    "user32.lib",
+    "gdi32.lib",
+    "shell32.lib",
+    "advapi32.lib",
+    "dwmapi.lib",
+    "shcore.lib",
+    "dxva2.lib",
+    "ole32.lib",
+    "oleaut32.lib"
+  ],
+  "dependencies": {
+    "lml/core": "github:lml-pkg/std@main#core",
+    "lml/gfx": "github:lml-pkg/std@main#gfx",
+    "lml/win": "github:lml-pkg/std@main#win",
+    "lml/tray": "github:lml-pkg/std@main#tray"
+  },
+  "devDependencies": {
+    "lml/test": "github:lml-pkg/std@main#test"
+  }
+}

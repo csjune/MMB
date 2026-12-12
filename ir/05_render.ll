@@ -2,9 +2,6 @@
 ; Analytical SDF antialiasing into a 32-bit top-down DIB section + native
 ; ClearType DrawTextW + single flicker-free BitBlt. Zero Direct2D/D3D/DXGI.
 
-target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-target triple = "x86_64-pc-windows-msvc"
-
 ; ============================================================================
 ; Shared types (must match 01_runtime.ll / 02_state_layout.ll)
 ; ============================================================================
@@ -58,40 +55,49 @@ target triple = "x86_64-pc-windows-msvc"
 ; 22: accent_fg, 23: focus_ring
 %struct.Palette = type { [24 x %struct.Col] }
 
-; Software pixel canvas
-; 0: pixels (u32*), 1: width, 2: height, 3: clip_l, 4: clip_t, 5: clip_r, 6: clip_b
-%struct.Canvas = type { ptr, i32, i32, i32, i32, i32, i32 }
+; Software pixel canvas, DIB double-buffer, and font cache from lml/gfx
+%struct.LmlCanvas = type { ptr, i32, i32, i32, i32, i32, i32, i32 }
+%struct.LmlDib = type { ptr, ptr, ptr, ptr, i32, i32 }
+%struct.LmlFontSpec = type { ptr, float, i32 }
+%struct.LmlFontSet = type { i32, [8 x ptr] }
+%struct.LmlFontCache = type { i32, i32, [4 x %struct.LmlFontSet] }
 
 ; ============================================================================
 ; External declarations
 ; ============================================================================
 
-declare float @llvm.sqrt.f32(float)
-declare float @llvm.fabs.f32(float)
-declare float @mmb_fmin(float, float)
-declare float @mmb_fmax(float, float)
-declare float @mmb_fclamp(float, float, float)
-declare i32 @mmb_iclamp(i32, i32, i32)
-declare i32 @mmb_floor_i32(float)
-declare i32 @mmb_ceil_i32(float)
-declare i32 @mmb_round_i32(float)
-declare ptr @memset(ptr, i32, i64)
-declare i32 @wstr_len(ptr)
-declare i32 @wstr_copy(ptr, i32, ptr)
-declare i32 @wstr_from_u32(ptr, i32, i32)
+declare float @lml_fmax(float, float)
+declare i32 @lml_iclamp(i32, i32, i32)
+declare i32 @lml_floor_i32(float)
+declare i32 @lml_ceil_i32(float)
+declare i32 @lml_round_i32(float)
+declare i32 @lml_wstr_len(ptr)
+declare i32 @lml_wstr_from_u32(ptr, i32, i32)
+
+declare i32 @lml_color_to_colorref(i32)
+declare i32 @lml_color_scaled(i32, float)
+declare i32 @lml_color_over(i32, float, i32)
+declare float @lml_relative_luminance(i32)
+declare void @lml_canvas_set_clip(ptr, i32, i32, i32, i32)
+declare void @lml_canvas_reset_clip(ptr)
+declare void @lml_canvas_clear(ptr, i32)
+declare void @lml_canvas_fill_rect(ptr, float, float, float, float, i32, float)
+declare void @lml_canvas_fill_rrect(ptr, float, float, float, float, float, i32, float)
+declare void @lml_canvas_stroke_rrect(ptr, float, float, float, float, float, float, i32, float)
+declare void @lml_canvas_fill_circle(ptr, float, float, float, i32, float)
+declare void @lml_canvas_stroke_circle(ptr, float, float, float, float, i32, float)
+declare void @lml_dib_destroy(ptr)
+declare i32 @lml_dib_ensure(ptr, i32, i32, i32)
+declare void @lml_dib_begin_canvas(ptr, ptr, i32, i32)
+declare i32 @lml_dib_present(ptr, ptr, i32, i32)
+declare void @lml_font_cache_destroy(ptr)
+declare ptr @lml_font_cache_get(ptr, ptr, i32, ptr, i32, i32)
 
 declare void @layout_row(ptr, i32, float, ptr)
 declare i32 @layout_scrollbar(ptr, float, ptr)
 declare float @layout_slider_x(i32, float, float)
 
-declare dllimport ptr @CreateCompatibleDC(ptr)
-declare dllimport i32 @DeleteDC(ptr)
-declare dllimport ptr @CreateDIBSection(ptr, ptr, i32, ptr, ptr, i32)
 declare dllimport ptr @SelectObject(ptr, ptr)
-declare dllimport i32 @DeleteObject(ptr)
-declare dllimport i32 @BitBlt(ptr, i32, i32, i32, i32, ptr, i32, i32, i32)
-declare dllimport ptr @CreateFontW(i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr)
-declare dllimport i32 @EnumFontFamiliesExW(ptr, ptr, ptr, i64, i32)
 declare dllimport i32 @GdiFlush()
 declare dllimport i32 @SetBkMode(ptr, i32)
 declare dllimport i32 @SetTextColor(ptr, i32)
@@ -104,250 +110,21 @@ declare dllimport i32 @DrawTextW(ptr, ptr, i32, ptr, i32)
 ; Globals & UTF-16 constants
 ; ============================================================================
 
-; Lazy DIB surface (dropped when popup closes -> zero idle pixel memory)
-@g_dib_dc = internal global ptr null, align 8
-@g_dib_bmp = internal global ptr null, align 8
-@g_dib_old = internal global ptr null, align 8
-@g_dib_bits = internal global ptr null, align 8
-@g_dib_w = internal global i32 0, align 4
-@g_dib_h = internal global i32 0, align 4
+; Lazy DIB surface & GDI font cache (dropped when popup closes -> zero idle pixel memory)
+@g_dib = internal global %struct.LmlDib zeroinitializer, align 8
+@g_font_cache = internal global %struct.LmlFontCache zeroinitializer, align 8
 
-; Lazy GDI fonts (dropped when popup closes)
-@g_font_dpi = internal global i32 0, align 4
-@g_font_body = internal global ptr null, align 8
-@g_font_status = internal global ptr null, align 8
-@g_font_icon = internal global ptr null, align 8
+; 0: body (Segoe UI 14 DIP), 1: status (Segoe UI 12 DIP), 2: icon (Segoe Fluent/MDL2 20 DIP)
+@g_font_specs = private unnamed_addr constant [3 x %struct.LmlFontSpec] [
+    %struct.LmlFontSpec { ptr null, float 1.400000e+01, i32 400 },
+    %struct.LmlFontSpec { ptr null, float 1.200000e+01, i32 400 },
+    %struct.LmlFontSpec { ptr inttoptr (i64 1 to ptr), float 2.000000e+01, i32 400 }
+], align 8
 
-; One-time icon font check
-@g_icon_font_checked = internal global i32 0, align 4
-@g_icon_font_fluent = internal global i32 0, align 4
-
-@w_segoe_ui = private unnamed_addr constant [9 x i16] [i16 83, i16 101, i16 103, i16 111, i16 101, i16 32, i16 85, i16 73, i16 0], align 2 ; "Segoe UI"
-@w_fluent_icons = private unnamed_addr constant [19 x i16] [i16 83, i16 101, i16 103, i16 111, i16 101, i16 32, i16 70, i16 108, i16 117, i16 101, i16 110, i16 116, i16 32, i16 73, i16 99, i16 111, i16 110, i16 115, i16 0], align 2 ; "Segoe Fluent Icons"
-@w_mdl2_icons = private unnamed_addr constant [18 x i16] [i16 83, i16 101, i16 103, i16 111, i16 101, i16 32, i16 77, i16 68, i16 76, i16 50, i16 32, i16 65, i16 115, i16 115, i16 101, i16 116, i16 115, i16 0], align 2 ; "Segoe MDL2 Assets"
 @w_refreshing = private unnamed_addr constant [23 x i16] [i16 82, i16 101, i16 102, i16 114, i16 101, i16 115, i16 104, i16 105, i16 110, i16 103, i16 32, i16 109, i16 111, i16 110, i16 105, i16 116, i16 111, i16 114, i16 115, i16 46, i16 46, i16 46, i16 0], align 2 ; "Refreshing monitors..."
 @w_no_monitors = private unnamed_addr constant [30 x i16] [i16 78, i16 111, i16 32, i16 97, i16 100, i16 106, i16 117, i16 115, i16 116, i16 97, i16 98, i16 108, i16 101, i16 32, i16 109, i16 111, i16 110, i16 105, i16 116, i16 111, i16 114, i16 115, i16 32, i16 102, i16 111, i16 117, i16 110, i16 100, i16 46, i16 0], align 2 ; "No adjustable monitors found."
 
 @g_ticks = private unnamed_addr constant [5 x i32] [i32 0, i32 25, i32 50, i32 75, i32 100], align 4
-
-; ============================================================================
-; Color math & SDF primitives (exported helpers for unit tests)
-; ============================================================================
-
-define dso_local i32 @render_color_to_colorref(i32 %rgb) minsize optsize {
-  %r = lshr i32 %rgb, 16
-  %r8 = and i32 %r, 255
-  %g = lshr i32 %rgb, 8
-  %g8 = and i32 %g, 255
-  %b8 = and i32 %rgb, 255
-  %bs = shl i32 %b8, 16
-  %gs = shl i32 %g8, 8
-  %bg = or i32 %bs, %gs
-  %res = or i32 %bg, %r8
-  ret i32 %res
-}
-
-define internal i32 @color_scaled(i32 %rgb, float %factor) minsize optsize {
-  %r0 = lshr i32 %rgb, 16
-  %r8 = and i32 %r0, 255
-  %g0 = lshr i32 %rgb, 8
-  %g8 = and i32 %g0, 255
-  %b8 = and i32 %rgb, 255
-
-  %rf = sitofp i32 %r8 to float
-  %gf = sitofp i32 %g8 to float
-  %bf = sitofp i32 %b8 to float
-  %rm = fmul float %rf, %factor
-  %gm = fmul float %gf, %factor
-  %bm = fmul float %bf, %factor
-  %ri0 = call i32 @mmb_round_i32(float %rm)
-  %gi0 = call i32 @mmb_round_i32(float %gm)
-  %bi0 = call i32 @mmb_round_i32(float %bm)
-  %ri = call i32 @mmb_iclamp(i32 %ri0, i32 0, i32 255)
-  %gi = call i32 @mmb_iclamp(i32 %gi0, i32 0, i32 255)
-  %bi = call i32 @mmb_iclamp(i32 %bi0, i32 0, i32 255)
-
-  %rs = shl i32 %ri, 16
-  %gs = shl i32 %gi, 8
-  %rg = or i32 %rs, %gs
-  %res = or i32 %rg, %bi
-  ret i32 %res
-}
-
-define internal i32 @color_over_opaque(i32 %fg_rgb, float %fg_a, i32 %bg_rgb) minsize optsize {
-  %a = call float @mmb_fclamp(float %fg_a, float 0.0, float 1.0)
-  %inv = fsub float 1.0, %a
-
-  %fr0 = lshr i32 %fg_rgb, 16
-  %fr = and i32 %fr0, 255
-  %fg0 = lshr i32 %fg_rgb, 8
-  %fg = and i32 %fg0, 255
-  %fb = and i32 %fg_rgb, 255
-
-  %br0 = lshr i32 %bg_rgb, 16
-  %br = and i32 %br0, 255
-  %bg0 = lshr i32 %bg_rgb, 8
-  %bg = and i32 %bg0, 255
-  %bb = and i32 %bg_rgb, 255
-
-  %frf = sitofp i32 %fr to float
-  %fgf = sitofp i32 %fg to float
-  %fbf = sitofp i32 %fb to float
-  %brf = sitofp i32 %br to float
-  %bgf = sitofp i32 %bg to float
-  %bbf = sitofp i32 %bb to float
-
-  %r1 = fmul float %frf, %a
-  %r2 = fmul float %brf, %inv
-  %r3 = fadd float %r1, %r2
-  %r4 = fadd float %r3, 5.000000e-01
-  %ri0 = fptosi float %r4 to i32
-  %ri = call i32 @mmb_iclamp(i32 %ri0, i32 0, i32 255)
-
-  %g1 = fmul float %fgf, %a
-  %g2 = fmul float %bgf, %inv
-  %g3 = fadd float %g1, %g2
-  %g4 = fadd float %g3, 5.000000e-01
-  %gi0 = fptosi float %g4 to i32
-  %gi = call i32 @mmb_iclamp(i32 %gi0, i32 0, i32 255)
-
-  %b1 = fmul float %fbf, %a
-  %b2 = fmul float %bbf, %inv
-  %b3 = fadd float %b1, %b2
-  %b4 = fadd float %b3, 5.000000e-01
-  %bi0 = fptosi float %b4 to i32
-  %bi = call i32 @mmb_iclamp(i32 %bi0, i32 0, i32 255)
-
-  %rs = shl i32 %ri, 16
-  %gs = shl i32 %gi, 8
-  %rg = or i32 %rs, %gs
-  %res = or i32 %rg, %bi
-  ret i32 %res
-}
-
-define dso_local i32 @render_blend_pixel(i32 %dst, i32 %rgb, float %col_a, float %cov) minsize optsize {
-entry:
-  %a0 = fmul float %col_a, %cov
-  %a = call float @mmb_fclamp(float %a0, float 0.0, float 1.0)
-  %z = fcmp ole float %a, 0.0
-  br i1 %z, label %ret_dst, label %chk_full
-ret_dst:
-  ret i32 %dst
-chk_full:
-  %full = fcmp oge float %a, 0x3FEFF7CEE0000000 ; 0.999
-  br i1 %full, label %ret_opaque, label %blend
-ret_opaque:
-  %op = or i32 %rgb, -16777216 ; 0xFF000000
-  ret i32 %op
-blend:
-  %inv = fsub float 1.0, %a
-
-  %sr0 = lshr i32 %rgb, 16
-  %sr = and i32 %sr0, 255
-  %sg0 = lshr i32 %rgb, 8
-  %sg = and i32 %sg0, 255
-  %sb = and i32 %rgb, 255
-
-  %dr0 = lshr i32 %dst, 16
-  %dr = and i32 %dr0, 255
-  %dg0 = lshr i32 %dst, 8
-  %dg = and i32 %dg0, 255
-  %db = and i32 %dst, 255
-
-  %srf = sitofp i32 %sr to float
-  %sgf = sitofp i32 %sg to float
-  %sbf = sitofp i32 %sb to float
-  %drf = sitofp i32 %dr to float
-  %dgf = sitofp i32 %dg to float
-  %dbf = sitofp i32 %db to float
-
-  %r1 = fmul float %srf, %a
-  %r2 = fmul float %drf, %inv
-  %r3 = fadd float %r1, %r2
-  %r4 = fadd float %r3, 5.000000e-01
-  %ri0 = fptosi float %r4 to i32
-  %ri = call i32 @mmb_iclamp(i32 %ri0, i32 0, i32 255)
-
-  %g1 = fmul float %sgf, %a
-  %g2 = fmul float %dgf, %inv
-  %g3 = fadd float %g1, %g2
-  %g4 = fadd float %g3, 5.000000e-01
-  %gi0 = fptosi float %g4 to i32
-  %gi = call i32 @mmb_iclamp(i32 %gi0, i32 0, i32 255)
-
-  %b1 = fmul float %sbf, %a
-  %b2 = fmul float %dbf, %inv
-  %b3 = fadd float %b1, %b2
-  %b4 = fadd float %b3, 5.000000e-01
-  %bi0 = fptosi float %b4 to i32
-  %bi = call i32 @mmb_iclamp(i32 %bi0, i32 0, i32 255)
-
-  %rs = shl i32 %ri, 16
-  %gs = shl i32 %gi, 8
-  %rg = or i32 %rs, %gs
-  %rgb_out = or i32 %rg, %bi
-  %out = or i32 %rgb_out, -16777216
-  ret i32 %out
-}
-
-define dso_local float @render_rounded_box_sdf(float %dx, float %dy, float %radius) minsize optsize {
-entry:
-  %px = fcmp ogt float %dx, 0.0
-  %py = fcmp ogt float %dy, 0.0
-  %corner = and i1 %px, %py
-  br i1 %corner, label %do_corner, label %do_edge
-do_corner:
-  %dx2 = fmul float %dx, %dx
-  %dy2 = fmul float %dy, %dy
-  %sum = fadd float %dx2, %dy2
-  %len = call float @llvm.sqrt.f32(float %sum)
-  %r1 = fsub float %len, %radius
-  ret float %r1
-do_edge:
-  %m = call float @mmb_fmax(float %dx, float %dy)
-  %r2 = fsub float %m, %radius
-  ret float %r2
-}
-
-; CRT-free sRGB channel linearization using sqrtss (no powf)
-define internal float @srgb_linear(i32 %c) minsize optsize {
-entry:
-  %cf = sitofp i32 %c to float
-  %s = fdiv float %cf, 2.550000e+02
-  %low = fcmp ole float %s, 0x3FA41C8220000000 ; 0.03928
-  br i1 %low, label %lin, label %pow_approx
-lin:
-  %r1 = fdiv float %s, 0x4029D70A40000000 ; 12.92
-  ret float %r1
-pow_approx:
-  %s1 = fadd float %s, 0x3FAC28F5C0000000 ; 0.055
-  %x = fdiv float %s1, 0x3FF0E147A0000000 ; 1.055
-  %x2 = fmul float %x, %x
-  %xh = call float @llvm.sqrt.f32(float %x)
-  %xq = call float @llvm.sqrt.f32(float %xh)
-  %t1 = fmul float %xq, 0x3FD99999A0000000 ; 0.4
-  %t2 = fmul float %xh, 0x3FE3333340000000 ; 0.6
-  %t = fadd float %t1, %t2
-  %r2 = fmul float %x2, %t
-  ret float %r2
-}
-
-define internal float @relative_luminance(i32 %rgb) minsize optsize {
-  %r0 = lshr i32 %rgb, 16
-  %r = and i32 %r0, 255
-  %g0 = lshr i32 %rgb, 8
-  %g = and i32 %g0, 255
-  %b = and i32 %rgb, 255
-  %rl = call float @srgb_linear(i32 %r)
-  %gl = call float @srgb_linear(i32 %g)
-  %bl = call float @srgb_linear(i32 %b)
-  %wr = fmul float %rl, 0x3FCB367A00000000 ; 0.2126
-  %wg = fmul float %gl, 0x3FE6E2EB20000000 ; 0.7152
-  %wb = fmul float %bl, 0x3FB27BB300000000 ; 0.0722
-  %rg = fadd float %wr, %wg
-  %res = fadd float %rg, %wb
-  ret float %res
-}
 
 ; ============================================================================
 ; Palette construction
@@ -381,9 +158,9 @@ entry:
   %is_dark = icmp ne i32 %dark_mode, 0
   %hf = select i1 %is_dark, float 0x3FED70A3E0000000, float 0x3FECCCCCC0000000 ; 0.92 vs 0.90
   %pf = select i1 %is_dark, float 0x3FEA3D70A0000000, float 0x3FE99999A0000000 ; 0.82 vs 0.80
-  %acc_h = call i32 @color_scaled(i32 %accent_rgb, float %hf)
-  %acc_p = call i32 @color_scaled(i32 %accent_rgb, float %pf)
-  %lum = call float @relative_luminance(i32 %accent_rgb)
+  %acc_h = call i32 @lml_color_scaled(i32 %accent_rgb, float %hf)
+  %acc_p = call i32 @lml_color_scaled(i32 %accent_rgb, float %pf)
+  %lum = call float @lml_relative_luminance(i32 %accent_rgb)
   %bright = fcmp ogt float %lum, 0x3FDAE147A0000000 ; 0.42
   %acc_fg = select i1 %bright, i32 1052688, i32 16777215 ; 0x101010 vs 0xFFFFFF
 
@@ -442,827 +219,6 @@ light:
 }
 
 ; ============================================================================
-; Software SDF Canvas
-; ============================================================================
-
-define internal void @canvas_init(ptr %c, ptr %pixels, i32 %w, i32 %h) minsize optsize {
-  %p0 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 0
-  %p1 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 1
-  %p2 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 2
-  %p3 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 3
-  %p4 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 4
-  %p5 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 5
-  %p6 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 6
-  store ptr %pixels, ptr %p0, align 8
-  store i32 %w, ptr %p1, align 4
-  store i32 %h, ptr %p2, align 4
-  store i32 0, ptr %p3, align 4
-  store i32 0, ptr %p4, align 4
-  store i32 %w, ptr %p5, align 4
-  store i32 %h, ptr %p6, align 4
-  ret void
-}
-
-define internal void @canvas_set_clip(ptr %c, i32 %l, i32 %t, i32 %r, i32 %b) minsize optsize {
-  %wp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 1
-  %hp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 2
-  %w = load i32, ptr %wp, align 4
-  %h = load i32, ptr %hp, align 4
-  %cl = call i32 @mmb_iclamp(i32 %l, i32 0, i32 %w)
-  %ct = call i32 @mmb_iclamp(i32 %t, i32 0, i32 %h)
-  %cr = call i32 @mmb_iclamp(i32 %r, i32 0, i32 %w)
-  %cb = call i32 @mmb_iclamp(i32 %b, i32 0, i32 %h)
-  %p3 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 3
-  %p4 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 4
-  %p5 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 5
-  %p6 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 6
-  store i32 %cl, ptr %p3, align 4
-  store i32 %ct, ptr %p4, align 4
-  store i32 %cr, ptr %p5, align 4
-  store i32 %cb, ptr %p6, align 4
-  ret void
-}
-
-define internal void @canvas_reset_clip(ptr %c) minsize optsize {
-  %wp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 1
-  %hp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 2
-  %w = load i32, ptr %wp, align 4
-  %h = load i32, ptr %hp, align 4
-  call void @canvas_set_clip(ptr %c, i32 0, i32 0, i32 %w, i32 %h)
-  ret void
-}
-
-define internal void @canvas_clear(ptr %c, i32 %rgb) minsize optsize {
-entry:
-  %pp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 0
-  %wp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 1
-  %hp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 2
-  %pix = load ptr, ptr %pp, align 8
-  %w = load i32, ptr %wp, align 4
-  %h = load i32, ptr %hp, align 4
-  %w64 = zext i32 %w to i64
-  %h64 = zext i32 %h to i64
-  %n = mul i64 %w64, %h64
-  %packed = or i32 %rgb, -16777216
-  %empty = icmp eq i64 %n, 0
-  br i1 %empty, label %done, label %loop
-loop:
-  %i = phi i64 [ 0, %entry ], [ %i1, %loop ]
-  %el = getelementptr i32, ptr %pix, i64 %i
-  store i32 %packed, ptr %el, align 4
-  %i1 = add nuw i64 %i, 1
-  %more = icmp ult i64 %i1, %n
-  br i1 %more, label %loop, label %done
-done:
-  ret void
-}
-
-define internal void @canvas_fill_rect(ptr %c, float %rl, float %rt, float %rr, float %rb, i32 %rgb, float %col_a) minsize optsize {
-entry:
-  %rw = fsub float %rr, %rl
-  %rh = fsub float %rb, %rt
-  %bad1 = fcmp ole float %rw, 0.0
-  %bad2 = fcmp ole float %rh, 0.0
-  %bad3 = fcmp ole float %col_a, 0.0
-  %b12 = or i1 %bad1, %bad2
-  %bad = or i1 %b12, %bad3
-  br i1 %bad, label %done, label %bounds
-
-bounds:
-  %clp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 3
-  %ctp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 4
-  %crp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 5
-  %cbp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 6
-  %cl = load i32, ptr %clp, align 4
-  %ct = load i32, ptr %ctp, align 4
-  %cr = load i32, ptr %crp, align 4
-  %cb = load i32, ptr %cbp, align 4
-
-  %fx0 = call i32 @mmb_floor_i32(float %rl)
-  %fy0 = call i32 @mmb_floor_i32(float %rt)
-  %fx1 = call i32 @mmb_ceil_i32(float %rr)
-  %fy1 = call i32 @mmb_ceil_i32(float %rb)
-  %x0 = call i32 @mmb_iclamp(i32 %fx0, i32 %cl, i32 %cr)
-  %y0 = call i32 @mmb_iclamp(i32 %fy0, i32 %ct, i32 %cb)
-  %x1 = call i32 @mmb_iclamp(i32 %fx1, i32 %cl, i32 %cr)
-  %y1 = call i32 @mmb_iclamp(i32 %fy1, i32 %ct, i32 %cb)
-  %okx = icmp slt i32 %x0, %x1
-  %oky = icmp slt i32 %y0, %y1
-  %ok = and i1 %okx, %oky
-  br i1 %ok, label %prep, label %done
-
-prep:
-  %pp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 0
-  %wp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 1
-  %pix = load ptr, ptr %pp, align 8
-  %w = load i32, ptr %wp, align 4
-  %w64 = zext i32 %w to i64
-  br label %yloop
-
-yloop:
-  %y = phi i32 [ %y0, %prep ], [ %y_next, %ynext ]
-  %yf = sitofp i32 %y to float
-  %yf1 = fadd float %yf, 1.0
-  %ymin = call float @mmb_fmin(float %yf1, float %rb)
-  %ymax = call float @mmb_fmax(float %yf, float %rt)
-  %cy0 = fsub float %ymin, %ymax
-  %cy = call float @mmb_fclamp(float %cy0, float 0.0, float 1.0)
-  %y64 = zext i32 %y to i64
-  %row_off = mul i64 %y64, %w64
-  br label %xloop
-
-xloop:
-  %x = phi i32 [ %x0, %yloop ], [ %x_next, %xloop ]
-  %xf = sitofp i32 %x to float
-  %xf1 = fadd float %xf, 1.0
-  %xmin = call float @mmb_fmin(float %xf1, float %rr)
-  %xmax = call float @mmb_fmax(float %xf, float %rl)
-  %cx0 = fsub float %xmin, %xmax
-  %cx = call float @mmb_fclamp(float %cx0, float 0.0, float 1.0)
-  %cov = fmul float %cx, %cy
-  %x64 = zext i32 %x to i64
-  %idx = add i64 %row_off, %x64
-  %el = getelementptr i32, ptr %pix, i64 %idx
-  %dst = load i32, ptr %el, align 4
-  %bl = call i32 @render_blend_pixel(i32 %dst, i32 %rgb, float %col_a, float %cov)
-  store i32 %bl, ptr %el, align 4
-  %x_next = add i32 %x, 1
-  %xmore = icmp slt i32 %x_next, %x1
-  br i1 %xmore, label %xloop, label %ynext
-
-ynext:
-  %y_next = add i32 %y, 1
-  %ymore = icmp slt i32 %y_next, %y1
-  br i1 %ymore, label %yloop, label %done
-
-done:
-  ret void
-}
-
-define dso_local void @canvas_fill_rounded_rect(ptr %c, float %rl, float %rt, float %rr, float %rb, float %radius, i32 %rgb, float %col_a) minsize optsize {
-entry:
-  %rw = fsub float %rr, %rl
-  %rh = fsub float %rb, %rt
-  %bad1 = fcmp ole float %rw, 0.0
-  %bad2 = fcmp ole float %rh, 0.0
-  %bad3 = fcmp ole float %col_a, 0.0
-  %b12 = or i1 %bad1, %bad2
-  %bad = or i1 %b12, %bad3
-  br i1 %bad, label %done, label %bounds
-
-bounds:
-  %hx = fmul float %rw, 5.000000e-01
-  %hy = fmul float %rh, 5.000000e-01
-  %cx = fadd float %rl, %hx
-  %cy = fadd float %rt, %hy
-  %hmin = call float @mmb_fmin(float %hx, float %hy)
-  %r = call float @mmb_fclamp(float %radius, float 0.0, float %hmin)
-  %hxr = fsub float %hx, %r
-  %hyr = fsub float %hy, %r
-
-  %clp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 3
-  %ctp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 4
-  %crp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 5
-  %cbp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 6
-  %cl = load i32, ptr %clp, align 4
-  %ct = load i32, ptr %ctp, align 4
-  %cr = load i32, ptr %crp, align 4
-  %cb = load i32, ptr %cbp, align 4
-
-  %rlm = fsub float %rl, 1.0
-  %rtm = fsub float %rt, 1.0
-  %rrp = fadd float %rr, 1.0
-  %rbp = fadd float %rb, 1.0
-  %fx0 = call i32 @mmb_floor_i32(float %rlm)
-  %fy0 = call i32 @mmb_floor_i32(float %rtm)
-  %fx1 = call i32 @mmb_ceil_i32(float %rrp)
-  %fy1 = call i32 @mmb_ceil_i32(float %rbp)
-  %x0 = call i32 @mmb_iclamp(i32 %fx0, i32 %cl, i32 %cr)
-  %y0 = call i32 @mmb_iclamp(i32 %fy0, i32 %ct, i32 %cb)
-  %x1 = call i32 @mmb_iclamp(i32 %fx1, i32 %cl, i32 %cr)
-  %y1 = call i32 @mmb_iclamp(i32 %fy1, i32 %ct, i32 %cb)
-  %okx = icmp slt i32 %x0, %x1
-  %oky = icmp slt i32 %y0, %y1
-  %ok = and i1 %okx, %oky
-  br i1 %ok, label %prep, label %done
-
-prep:
-  %pp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 0
-  %wp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 1
-  %pix = load ptr, ptr %pp, align 8
-  %w = load i32, ptr %wp, align 4
-  %w64 = zext i32 %w to i64
-  br label %yloop
-
-yloop:
-  %y = phi i32 [ %y0, %prep ], [ %y_next, %ynext ]
-  %yf = sitofp i32 %y to float
-  %py = fadd float %yf, 5.000000e-01
-  %py_cy = fsub float %py, %cy
-  %ady = call float @llvm.fabs.f32(float %py_cy)
-  %dy = fsub float %ady, %hyr
-  %y64 = zext i32 %y to i64
-  %row_off = mul i64 %y64, %w64
-  br label %xloop
-
-xloop:
-  %x = phi i32 [ %x0, %yloop ], [ %x_next, %xnext ]
-  %xf = sitofp i32 %x to float
-  %px = fadd float %xf, 5.000000e-01
-  %px_cx = fsub float %px, %cx
-  %adx = call float @llvm.fabs.f32(float %px_cx)
-  %dx = fsub float %adx, %hxr
-  %sd = call float @render_rounded_box_sdf(float %dx, float %dy, float %r)
-  %cov0 = fsub float 5.000000e-01, %sd
-  %cov = call float @mmb_fclamp(float %cov0, float 0.0, float 1.0)
-  %vis = fcmp ogt float %cov, 0.0
-  br i1 %vis, label %put_px, label %xnext
-
-put_px:
-  %x64 = zext i32 %x to i64
-  %idx = add i64 %row_off, %x64
-  %el = getelementptr i32, ptr %pix, i64 %idx
-  %dst = load i32, ptr %el, align 4
-  %bl = call i32 @render_blend_pixel(i32 %dst, i32 %rgb, float %col_a, float %cov)
-  store i32 %bl, ptr %el, align 4
-  br label %xnext
-
-xnext:
-  %x_next = add i32 %x, 1
-  %xmore = icmp slt i32 %x_next, %x1
-  br i1 %xmore, label %xloop, label %ynext
-
-ynext:
-  %y_next = add i32 %y, 1
-  %ymore = icmp slt i32 %y_next, %y1
-  br i1 %ymore, label %yloop, label %done
-
-done:
-  ret void
-}
-
-; Fast perimeter-only rounded rect stroke (skips hollow interior bit-for-bit identical to full SDF)
-define dso_local void @canvas_stroke_rounded_rect(ptr %c, float %rl, float %rt, float %rr, float %rb, float %radius, float %stroke_w, i32 %rgb, float %col_a) minsize optsize {
-entry:
-  %rw = fsub float %rr, %rl
-  %rh = fsub float %rb, %rt
-  %bad1 = fcmp ole float %rw, 0.0
-  %bad2 = fcmp ole float %rh, 0.0
-  %bad3 = fcmp ole float %stroke_w, 0.0
-  %bad4 = fcmp ole float %col_a, 0.0
-  %b12 = or i1 %bad1, %bad2
-  %b34 = or i1 %bad3, %bad4
-  %bad = or i1 %b12, %b34
-  br i1 %bad, label %done, label %bounds
-
-bounds:
-  %hx = fmul float %rw, 5.000000e-01
-  %hy = fmul float %rh, 5.000000e-01
-  %cx = fadd float %rl, %hx
-  %cy = fadd float %rt, %hy
-  %hmin = call float @mmb_fmin(float %hx, float %hy)
-  %r = call float @mmb_fclamp(float %radius, float 0.0, float %hmin)
-  %hxr = fsub float %hx, %r
-  %hyr = fsub float %hy, %r
-  %hs = fmul float %stroke_w, 5.000000e-01
-  %margin = fadd float %hs, 1.0
-
-  %clp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 3
-  %ctp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 4
-  %crp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 5
-  %cbp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 6
-  %cl = load i32, ptr %clp, align 4
-  %ct = load i32, ptr %ctp, align 4
-  %cr = load i32, ptr %crp, align 4
-  %cb = load i32, ptr %cbp, align 4
-
-  %rlm = fsub float %rl, %margin
-  %rtm = fsub float %rt, %margin
-  %rrp = fadd float %rr, %margin
-  %rbp = fadd float %rb, %margin
-  %fx0 = call i32 @mmb_floor_i32(float %rlm)
-  %fy0 = call i32 @mmb_floor_i32(float %rtm)
-  %fx1 = call i32 @mmb_ceil_i32(float %rrp)
-  %fy1 = call i32 @mmb_ceil_i32(float %rbp)
-  %x0 = call i32 @mmb_iclamp(i32 %fx0, i32 %cl, i32 %cr)
-  %y0 = call i32 @mmb_iclamp(i32 %fy0, i32 %ct, i32 %cb)
-  %x1 = call i32 @mmb_iclamp(i32 %fx1, i32 %cl, i32 %cr)
-  %y1 = call i32 @mmb_iclamp(i32 %fy1, i32 %ct, i32 %cb)
-  %okx = icmp slt i32 %x0, %x1
-  %oky = icmp slt i32 %y0, %y1
-  %ok = and i1 %okx, %oky
-  br i1 %ok, label %prep, label %done
-
-prep:
-  %pp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 0
-  %wp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 1
-  %pix = load ptr, ptr %pp, align 8
-  %w = load i32, ptr %wp, align 4
-  %w64 = zext i32 %w to i64
-
-  %s_in0 = fadd float %rl, %margin
-  %s_in1 = fsub float %rr, %margin
-  %c_in0 = fadd float %rl, %r
-  %c_in1 = fsub float %rr, %r
-  %ssx0 = call i32 @mmb_ceil_i32(float %s_in0)
-  %ssx1 = call i32 @mmb_floor_i32(float %s_in1)
-  %csx0 = call i32 @mmb_ceil_i32(float %c_in0)
-  %csx1 = call i32 @mmb_floor_i32(float %c_in1)
-  %rt_r = fadd float %rt, %r
-  %rb_r = fsub float %rb, %r
-  %rt_m = fadd float %rt, %margin
-  %rb_m = fsub float %rb, %margin
-  br label %yloop
-
-yloop:
-  %y = phi i32 [ %y0, %prep ], [ %y_next, %ynext ]
-  %yf = sitofp i32 %y to float
-  %py = fadd float %yf, 5.000000e-01
-  %py_cy = fsub float %py, %cy
-  %ady = call float @llvm.fabs.f32(float %py_cy)
-  %dy = fsub float %ady, %hyr
-  %y64 = zext i32 %y to i64
-  %row_off = mul i64 %y64, %w64
-
-  %st1 = fcmp oge float %py, %rt_r
-  %st2 = fcmp ole float %py, %rb_r
-  %is_straight = and i1 %st1, %st2
-  br i1 %is_straight, label %use_straight, label %chk_corner
-
-use_straight:
-  br label %have_skip
-
-chk_corner:
-  %cn1 = fcmp oge float %py, %rt_m
-  %cn2 = fcmp ole float %py, %rb_m
-  %is_corner = and i1 %cn1, %cn2
-  %sx0_c = select i1 %is_corner, i32 %csx0, i32 %x1
-  %sx1_c = select i1 %is_corner, i32 %csx1, i32 %x1
-  br label %have_skip
-
-have_skip:
-  %skip_x0 = phi i32 [ %ssx0, %use_straight ], [ %sx0_c, %chk_corner ]
-  %skip_x1 = phi i32 [ %ssx1, %use_straight ], [ %sx1_c, %chk_corner ]
-  %left_end = call i32 @mmb_iclamp(i32 %skip_x0, i32 %x0, i32 %x1)
-  %right_start = call i32 @mmb_iclamp(i32 %skip_x1, i32 %left_end, i32 %x1)
-  %has_left = icmp slt i32 %x0, %left_end
-  br i1 %has_left, label %left_loop, label %chk_right
-
-left_loop:
-  %lx = phi i32 [ %x0, %have_skip ], [ %lx1, %lnext ]
-  %lxf = sitofp i32 %lx to float
-  %lpx = fadd float %lxf, 5.000000e-01
-  %lpx_cx = fsub float %lpx, %cx
-  %ladx = call float @llvm.fabs.f32(float %lpx_cx)
-  %ldx = fsub float %ladx, %hxr
-  %lsd0 = call float @render_rounded_box_sdf(float %ldx, float %dy, float %r)
-  %lsd = call float @llvm.fabs.f32(float %lsd0)
-  %ldist = fsub float %lsd, %hs
-  %lcov0 = fsub float 5.000000e-01, %ldist
-  %lcov = call float @mmb_fclamp(float %lcov0, float 0.0, float 1.0)
-  %lvis = fcmp ogt float %lcov, 0.0
-  br i1 %lvis, label %lput, label %lnext
-lput:
-  %lx64 = zext i32 %lx to i64
-  %lidx = add i64 %row_off, %lx64
-  %lel = getelementptr i32, ptr %pix, i64 %lidx
-  %ldst = load i32, ptr %lel, align 4
-  %lbl = call i32 @render_blend_pixel(i32 %ldst, i32 %rgb, float %col_a, float %lcov)
-  store i32 %lbl, ptr %lel, align 4
-  br label %lnext
-lnext:
-  %lx1 = add i32 %lx, 1
-  %lmore = icmp slt i32 %lx1, %left_end
-  br i1 %lmore, label %left_loop, label %chk_right
-
-chk_right:
-  %has_right = icmp slt i32 %right_start, %x1
-  br i1 %has_right, label %right_loop, label %ynext
-
-right_loop:
-  %rx = phi i32 [ %right_start, %chk_right ], [ %rx1, %rnext ]
-  %rxf = sitofp i32 %rx to float
-  %rpx = fadd float %rxf, 5.000000e-01
-  %rpx_cx = fsub float %rpx, %cx
-  %radx = call float @llvm.fabs.f32(float %rpx_cx)
-  %rdx = fsub float %radx, %hxr
-  %rsd0 = call float @render_rounded_box_sdf(float %rdx, float %dy, float %r)
-  %rsd = call float @llvm.fabs.f32(float %rsd0)
-  %rdist = fsub float %rsd, %hs
-  %rcov0 = fsub float 5.000000e-01, %rdist
-  %rcov = call float @mmb_fclamp(float %rcov0, float 0.0, float 1.0)
-  %rvis = fcmp ogt float %rcov, 0.0
-  br i1 %rvis, label %rput, label %rnext
-rput:
-  %rx64 = zext i32 %rx to i64
-  %ridx = add i64 %row_off, %rx64
-  %rel = getelementptr i32, ptr %pix, i64 %ridx
-  %rdst = load i32, ptr %rel, align 4
-  %rbl = call i32 @render_blend_pixel(i32 %rdst, i32 %rgb, float %col_a, float %rcov)
-  store i32 %rbl, ptr %rel, align 4
-  br label %rnext
-rnext:
-  %rx1 = add i32 %rx, 1
-  %rmore = icmp slt i32 %rx1, %x1
-  br i1 %rmore, label %right_loop, label %ynext
-
-ynext:
-  %y_next = add i32 %y, 1
-  %ymore = icmp slt i32 %y_next, %y1
-  br i1 %ymore, label %yloop, label %done
-
-done:
-  ret void
-}
-
-define internal void @canvas_fill_circle(ptr %c, float %cx, float %cy, float %radius, i32 %rgb, float %col_a) minsize optsize {
-entry:
-  %bad1 = fcmp ole float %radius, 0.0
-  %bad2 = fcmp ole float %col_a, 0.0
-  %bad = or i1 %bad1, %bad2
-  br i1 %bad, label %done, label %bounds
-
-bounds:
-  %margin = fadd float %radius, 1.0
-  %clp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 3
-  %ctp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 4
-  %crp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 5
-  %cbp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 6
-  %cl = load i32, ptr %clp, align 4
-  %ct = load i32, ptr %ctp, align 4
-  %cr = load i32, ptr %crp, align 4
-  %cb = load i32, ptr %cbp, align 4
-
-  %cxl = fsub float %cx, %margin
-  %cyt = fsub float %cy, %margin
-  %cxr = fadd float %cx, %margin
-  %cyb = fadd float %cy, %margin
-  %fx0 = call i32 @mmb_floor_i32(float %cxl)
-  %fy0 = call i32 @mmb_floor_i32(float %cyt)
-  %fx1 = call i32 @mmb_ceil_i32(float %cxr)
-  %fy1 = call i32 @mmb_ceil_i32(float %cyb)
-  %x0 = call i32 @mmb_iclamp(i32 %fx0, i32 %cl, i32 %cr)
-  %y0 = call i32 @mmb_iclamp(i32 %fy0, i32 %ct, i32 %cb)
-  %x1 = call i32 @mmb_iclamp(i32 %fx1, i32 %cl, i32 %cr)
-  %y1 = call i32 @mmb_iclamp(i32 %fy1, i32 %ct, i32 %cb)
-  %okx = icmp slt i32 %x0, %x1
-  %oky = icmp slt i32 %y0, %y1
-  %ok = and i1 %okx, %oky
-  br i1 %ok, label %prep, label %done
-
-prep:
-  %pp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 0
-  %wp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 1
-  %pix = load ptr, ptr %pp, align 8
-  %w = load i32, ptr %wp, align 4
-  %w64 = zext i32 %w to i64
-  br label %yloop
-
-yloop:
-  %y = phi i32 [ %y0, %prep ], [ %y_next, %ynext ]
-  %yf = sitofp i32 %y to float
-  %py = fadd float %yf, 5.000000e-01
-  %dy = fsub float %py, %cy
-  %dy2 = fmul float %dy, %dy
-  %y64 = zext i32 %y to i64
-  %row_off = mul i64 %y64, %w64
-  br label %xloop
-
-xloop:
-  %x = phi i32 [ %x0, %yloop ], [ %x_next, %xnext ]
-  %xf = sitofp i32 %x to float
-  %px = fadd float %xf, 5.000000e-01
-  %dx = fsub float %px, %cx
-  %dx2 = fmul float %dx, %dx
-  %d2 = fadd float %dx2, %dy2
-  %len = call float @llvm.sqrt.f32(float %d2)
-  %sd = fsub float %len, %radius
-  %cov0 = fsub float 5.000000e-01, %sd
-  %cov = call float @mmb_fclamp(float %cov0, float 0.0, float 1.0)
-  %vis = fcmp ogt float %cov, 0.0
-  br i1 %vis, label %put_px, label %xnext
-
-put_px:
-  %x64 = zext i32 %x to i64
-  %idx = add i64 %row_off, %x64
-  %el = getelementptr i32, ptr %pix, i64 %idx
-  %dst = load i32, ptr %el, align 4
-  %bl = call i32 @render_blend_pixel(i32 %dst, i32 %rgb, float %col_a, float %cov)
-  store i32 %bl, ptr %el, align 4
-  br label %xnext
-
-xnext:
-  %x_next = add i32 %x, 1
-  %xmore = icmp slt i32 %x_next, %x1
-  br i1 %xmore, label %xloop, label %ynext
-
-ynext:
-  %y_next = add i32 %y, 1
-  %ymore = icmp slt i32 %y_next, %y1
-  br i1 %ymore, label %yloop, label %done
-
-done:
-  ret void
-}
-
-define internal void @canvas_stroke_circle(ptr %c, float %cx, float %cy, float %radius, float %stroke_w, i32 %rgb, float %col_a) minsize optsize {
-entry:
-  %bad1 = fcmp ole float %radius, 0.0
-  %bad2 = fcmp ole float %stroke_w, 0.0
-  %bad3 = fcmp ole float %col_a, 0.0
-  %b12 = or i1 %bad1, %bad2
-  %bad = or i1 %b12, %bad3
-  br i1 %bad, label %done, label %bounds
-
-bounds:
-  %hs = fmul float %stroke_w, 5.000000e-01
-  %m0 = fadd float %radius, %hs
-  %margin = fadd float %m0, 1.0
-  %clp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 3
-  %ctp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 4
-  %crp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 5
-  %cbp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 6
-  %cl = load i32, ptr %clp, align 4
-  %ct = load i32, ptr %ctp, align 4
-  %cr = load i32, ptr %crp, align 4
-  %cb = load i32, ptr %cbp, align 4
-
-  %cxl = fsub float %cx, %margin
-  %cyt = fsub float %cy, %margin
-  %cxr = fadd float %cx, %margin
-  %cyb = fadd float %cy, %margin
-  %fx0 = call i32 @mmb_floor_i32(float %cxl)
-  %fy0 = call i32 @mmb_floor_i32(float %cyt)
-  %fx1 = call i32 @mmb_ceil_i32(float %cxr)
-  %fy1 = call i32 @mmb_ceil_i32(float %cyb)
-  %x0 = call i32 @mmb_iclamp(i32 %fx0, i32 %cl, i32 %cr)
-  %y0 = call i32 @mmb_iclamp(i32 %fy0, i32 %ct, i32 %cb)
-  %x1 = call i32 @mmb_iclamp(i32 %fx1, i32 %cl, i32 %cr)
-  %y1 = call i32 @mmb_iclamp(i32 %fy1, i32 %ct, i32 %cb)
-  %okx = icmp slt i32 %x0, %x1
-  %oky = icmp slt i32 %y0, %y1
-  %ok = and i1 %okx, %oky
-  br i1 %ok, label %prep, label %done
-
-prep:
-  %pp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 0
-  %wp = getelementptr %struct.Canvas, ptr %c, i64 0, i32 1
-  %pix = load ptr, ptr %pp, align 8
-  %w = load i32, ptr %wp, align 4
-  %w64 = zext i32 %w to i64
-  br label %yloop
-
-yloop:
-  %y = phi i32 [ %y0, %prep ], [ %y_next, %ynext ]
-  %yf = sitofp i32 %y to float
-  %py = fadd float %yf, 5.000000e-01
-  %dy = fsub float %py, %cy
-  %dy2 = fmul float %dy, %dy
-  %y64 = zext i32 %y to i64
-  %row_off = mul i64 %y64, %w64
-  br label %xloop
-
-xloop:
-  %x = phi i32 [ %x0, %yloop ], [ %x_next, %xnext ]
-  %xf = sitofp i32 %x to float
-  %px = fadd float %xf, 5.000000e-01
-  %dx = fsub float %px, %cx
-  %dx2 = fmul float %dx, %dx
-  %d2 = fadd float %dx2, %dy2
-  %len = call float @llvm.sqrt.f32(float %d2)
-  %sd0 = fsub float %len, %radius
-  %sd = call float @llvm.fabs.f32(float %sd0)
-  %dist = fsub float %sd, %hs
-  %cov0 = fsub float 5.000000e-01, %dist
-  %cov = call float @mmb_fclamp(float %cov0, float 0.0, float 1.0)
-  %vis = fcmp ogt float %cov, 0.0
-  br i1 %vis, label %put_px, label %xnext
-
-put_px:
-  %x64 = zext i32 %x to i64
-  %idx = add i64 %row_off, %x64
-  %el = getelementptr i32, ptr %pix, i64 %idx
-  %dst = load i32, ptr %el, align 4
-  %bl = call i32 @render_blend_pixel(i32 %dst, i32 %rgb, float %col_a, float %cov)
-  store i32 %bl, ptr %el, align 4
-  br label %xnext
-
-xnext:
-  %x_next = add i32 %x, 1
-  %xmore = icmp slt i32 %x_next, %x1
-  br i1 %xmore, label %xloop, label %ynext
-
-ynext:
-  %y_next = add i32 %y, 1
-  %ymore = icmp slt i32 %y_next, %y1
-  br i1 %ymore, label %yloop, label %done
-
-done:
-  ret void
-}
-
-; ============================================================================
-; Lazy DIB Surface & GDI FontSet management
-; ============================================================================
-
-define internal void @dib_destroy() minsize optsize {
-entry:
-  %dc = load ptr, ptr @g_dib_dc, align 8
-  %bmp = load ptr, ptr @g_dib_bmp, align 8
-  %old = load ptr, ptr @g_dib_old, align 8
-  %has_dc = icmp ne ptr %dc, null
-  %has_old = icmp ne ptr %old, null
-  %do_sel = and i1 %has_dc, %has_old
-  br i1 %do_sel, label %sel_old, label %del_bmp
-sel_old:
-  %s = call ptr @SelectObject(ptr %dc, ptr %old)
-  br label %del_bmp
-del_bmp:
-  %has_bmp = icmp ne ptr %bmp, null
-  br i1 %has_bmp, label %do_del_bmp, label %del_dc
-do_del_bmp:
-  %db = call i32 @DeleteObject(ptr %bmp)
-  br label %del_dc
-del_dc:
-  br i1 %has_dc, label %do_del_dc, label %clear
-do_del_dc:
-  %dd = call i32 @DeleteDC(ptr %dc)
-  br label %clear
-clear:
-  store ptr null, ptr @g_dib_dc, align 8
-  store ptr null, ptr @g_dib_bmp, align 8
-  store ptr null, ptr @g_dib_old, align 8
-  store ptr null, ptr @g_dib_bits, align 8
-  store i32 0, ptr @g_dib_w, align 4
-  store i32 0, ptr @g_dib_h, align 4
-  ret void
-}
-
-define internal i32 @dib_ensure(i32 %w, i32 %h) minsize optsize {
-entry:
-  %bmi = alloca [44 x i8], align 4
-  %raw_bits = alloca ptr, align 8
-  %cur_dc = load ptr, ptr @g_dib_dc, align 8
-  %cur_w = load i32, ptr @g_dib_w, align 4
-  %cur_h = load i32, ptr @g_dib_h, align 4
-  %ok1 = icmp ne ptr %cur_dc, null
-  %ok2 = icmp eq i32 %cur_w, %w
-  %ok3 = icmp eq i32 %cur_h, %h
-  %ok12 = and i1 %ok1, %ok2
-  %same = and i1 %ok12, %ok3
-  br i1 %same, label %ret1, label %recreate
-
-recreate:
-  call void @dib_destroy()
-  %dc = call ptr @CreateCompatibleDC(ptr null)
-  %dc_null = icmp eq ptr %dc, null
-  br i1 %dc_null, label %ret0, label %create_dib
-
-create_dib:
-  %z = call ptr @memset(ptr %bmi, i32 0, i64 44)
-  ; BITMAPINFOHEADER: biSize@0=40, biWidth@4=w, biHeight@8=-h, biPlanes@12=1, biBitCount@14=32, biCompression@16=0
-  store i32 40, ptr %bmi, align 4
-  %p4 = getelementptr i8, ptr %bmi, i64 4
-  store i32 %w, ptr %p4, align 4
-  %neg_h = sub i32 0, %h
-  %p8 = getelementptr i8, ptr %bmi, i64 8
-  store i32 %neg_h, ptr %p8, align 4
-  %p12 = getelementptr i8, ptr %bmi, i64 12
-  store i16 1, ptr %p12, align 2
-  %p14 = getelementptr i8, ptr %bmi, i64 14
-  store i16 32, ptr %p14, align 2
-
-  store ptr null, ptr %raw_bits, align 8
-  %bmp = call ptr @CreateDIBSection(ptr %dc, ptr %bmi, i32 0, ptr %raw_bits, ptr null, i32 0)
-  %bits = load ptr, ptr %raw_bits, align 8
-  %b_ok = icmp ne ptr %bmp, null
-  %p_ok = icmp ne ptr %bits, null
-  %both = and i1 %b_ok, %p_ok
-  br i1 %both, label %bind, label %fail_dib
-
-fail_dib:
-  br i1 %b_ok, label %del_b, label %del_d
-del_b:
-  %db = call i32 @DeleteObject(ptr %bmp)
-  br label %del_d
-del_d:
-  %dd = call i32 @DeleteDC(ptr %dc)
-  ret i32 0
-
-bind:
-  %old = call ptr @SelectObject(ptr %dc, ptr %bmp)
-  store ptr %dc, ptr @g_dib_dc, align 8
-  store ptr %bmp, ptr @g_dib_bmp, align 8
-  store ptr %old, ptr @g_dib_old, align 8
-  store ptr %bits, ptr @g_dib_bits, align 8
-  store i32 %w, ptr @g_dib_w, align 4
-  store i32 %h, ptr @g_dib_h, align 4
-  br label %ret1
-
-ret1:
-  ret i32 1
-ret0:
-  ret i32 0
-}
-
-define internal i32 @enum_font_cb(ptr %lf, ptr %tm, i32 %ft, i64 %lparam) minsize optsize {
-  %p = inttoptr i64 %lparam to ptr
-  store i32 1, ptr %p, align 4
-  ret i32 0
-}
-
-define internal ptr @resolve_icon_font_family(ptr %dc) minsize optsize {
-entry:
-  %lf = alloca [92 x i8], align 4
-  %found = alloca i32, align 4
-  %chk = load i32, ptr @g_icon_font_checked, align 4
-  %done = icmp ne i32 %chk, 0
-  br i1 %done, label %pick, label %probe
-probe:
-  store i32 1, ptr @g_icon_font_checked, align 4
-  %z = call ptr @memset(ptr %lf, i32 0, i64 92)
-  %csp = getelementptr i8, ptr %lf, i64 23
-  store i8 1, ptr %csp, align 1 ; DEFAULT_CHARSET
-  %face = getelementptr i8, ptr %lf, i64 28
-  %c = call i32 @wstr_copy(ptr %face, i32 32, ptr @w_fluent_icons)
-  store i32 0, ptr %found, align 4
-  %fp = ptrtoint ptr %found to i64
-  %er = call i32 @EnumFontFamiliesExW(ptr %dc, ptr %lf, ptr @enum_font_cb, i64 %fp, i32 0)
-  %f = load i32, ptr %found, align 4
-  store i32 %f, ptr @g_icon_font_fluent, align 4
-  br label %pick
-pick:
-  %fl = load i32, ptr @g_icon_font_fluent, align 4
-  %has = icmp ne i32 %fl, 0
-  %fam = select i1 %has, ptr @w_fluent_icons, ptr @w_mdl2_icons
-  ret ptr %fam
-}
-
-define internal ptr @create_ui_font(ptr %family, float %dip_size, i32 %dpi) minsize optsize {
-  %dpif = sitofp i32 %dpi to float
-  %sc = fdiv float %dpif, 9.600000e+01
-  %px = fmul float %dip_size, %sc
-  %ri0 = call i32 @mmb_round_i32(float %px)
-  %ri = call i32 @mmb_iclamp(i32 %ri0, i32 1, i32 400)
-  %neg = sub i32 0, %ri
-  %f = call ptr @CreateFontW(i32 %neg, i32 0, i32 0, i32 0, i32 400, i32 0, i32 0, i32 0, i32 1, i32 0, i32 0, i32 5, i32 0, ptr %family)
-  ret ptr %f
-}
-
-define internal void @fonts_destroy() minsize optsize {
-entry:
-  %f1 = load ptr, ptr @g_font_body, align 8
-  %f2 = load ptr, ptr @g_font_status, align 8
-  %f3 = load ptr, ptr @g_font_icon, align 8
-  %h1 = icmp ne ptr %f1, null
-  br i1 %h1, label %d1, label %c2
-d1:
-  %r1 = call i32 @DeleteObject(ptr %f1)
-  br label %c2
-c2:
-  %h2 = icmp ne ptr %f2, null
-  br i1 %h2, label %d2, label %c3
-d2:
-  %r2 = call i32 @DeleteObject(ptr %f2)
-  br label %c3
-c3:
-  %h3 = icmp ne ptr %f3, null
-  br i1 %h3, label %d3, label %clear
-d3:
-  %r3 = call i32 @DeleteObject(ptr %f3)
-  br label %clear
-clear:
-  store ptr null, ptr @g_font_body, align 8
-  store ptr null, ptr @g_font_status, align 8
-  store ptr null, ptr @g_font_icon, align 8
-  store i32 0, ptr @g_font_dpi, align 4
-  ret void
-}
-
-define internal void @fonts_ensure(ptr %dc, i32 %dpi_key) minsize optsize {
-entry:
-  %cur = load i32, ptr @g_font_dpi, align 4
-  %f1 = load ptr, ptr @g_font_body, align 8
-  %ok1 = icmp eq i32 %cur, %dpi_key
-  %ok2 = icmp ne ptr %f1, null
-  %same = and i1 %ok1, %ok2
-  br i1 %same, label %done, label %rebuild
-rebuild:
-  call void @fonts_destroy()
-  %icon_fam = call ptr @resolve_icon_font_family(ptr %dc)
-  %fb = call ptr @create_ui_font(ptr @w_segoe_ui, float 1.400000e+01, i32 %dpi_key)
-  %fs = call ptr @create_ui_font(ptr @w_segoe_ui, float 1.200000e+01, i32 %dpi_key)
-  %fi = call ptr @create_ui_font(ptr %icon_fam, float 2.000000e+01, i32 %dpi_key)
-  store ptr %fb, ptr @g_font_body, align 8
-  store ptr %fs, ptr @g_font_status, align 8
-  store ptr %fi, ptr @g_font_icon, align 8
-  store i32 %dpi_key, ptr @g_font_dpi, align 4
-  br label %done
-done:
-  ret void
-}
-
-; ============================================================================
 ; Text helpers (ClearType DrawTextW)
 ; ============================================================================
 
@@ -1279,10 +235,10 @@ define internal void @to_win32_rect(ptr %rf, float %scale, ptr %out) minsize opt
   %ts = fmul float %t, %scale
   %rs = fmul float %r, %scale
   %bs = fmul float %b, %scale
-  %li = call i32 @mmb_round_i32(float %ls)
-  %ti = call i32 @mmb_round_i32(float %ts)
-  %ri = call i32 @mmb_round_i32(float %rs)
-  %bi = call i32 @mmb_round_i32(float %bs)
+  %li = call i32 @lml_round_i32(float %ls)
+  %ti = call i32 @lml_round_i32(float %ts)
+  %ri = call i32 @lml_round_i32(float %rs)
+  %bi = call i32 @lml_round_i32(float %bs)
   %ol = getelementptr %struct.Rect, ptr %out, i64 0, i32 0
   %ot = getelementptr %struct.Rect, ptr %out, i64 0, i32 1
   %or = getelementptr %struct.Rect, ptr %out, i64 0, i32 2
@@ -1311,7 +267,7 @@ entry:
   %ok = and i1 %ok1, %okh
   br i1 %ok, label %draw, label %done
 draw:
-  %cref = call i32 @render_color_to_colorref(i32 %rgb)
+  %cref = call i32 @lml_color_to_colorref(i32 %rgb)
   %prev = call i32 @SetTextColor(ptr %dc, i32 %cref)
   %dt = call i32 @DrawTextW(ptr %dc, ptr %wstr, i32 %len, ptr %rc, i32 %flags)
   br label %done
@@ -1360,7 +316,7 @@ measure:
   store i32 %top, ptr %tt, align 4
   store i32 %r, ptr %tr, align 4
   store i32 %b, ptr %tb, align 4
-  %cref = call i32 @render_color_to_colorref(i32 %rgb)
+  %cref = call i32 @lml_color_to_colorref(i32 %rgb)
   %prev = call i32 @SetTextColor(ptr %dc, i32 %cref)
   ; DT_CENTER|DT_WORDBREAK|DT_NOPREFIX = 2065
   %dt = call i32 @DrawTextW(ptr %dc, ptr %wstr, i32 %len, ptr %tgt, i32 2065)
@@ -1470,10 +426,10 @@ clip_setup:
   %vt_s = fmul float %vt, %scale
   %lw_s = fmul float %lw, %scale
   %vb_s = fmul float %vb, %scale
-  %ct = call i32 @mmb_floor_i32(float %vt_s)
-  %cr = call i32 @mmb_ceil_i32(float %lw_s)
-  %cb = call i32 @mmb_ceil_i32(float %vb_s)
-  call void @canvas_set_clip(ptr %canvas, i32 0, i32 %ct, i32 %cr, i32 %cb)
+  %ct = call i32 @lml_floor_i32(float %vt_s)
+  %cr = call i32 @lml_ceil_i32(float %lw_s)
+  %cb = call i32 @lml_ceil_i32(float %vb_s)
+  call void @lml_canvas_set_clip(ptr %canvas, i32 0, i32 %ct, i32 %cr, i32 %cb)
 
   %mons_p = getelementptr %struct.RenderState, ptr %state, i64 0, i32 0
   %scr_p = getelementptr %struct.RenderState, ptr %state, i64 0, i32 8
@@ -1544,7 +500,7 @@ tick_loop:
   %tys = fmul float %ttop, %scale
   %txrs = fmul float %tx_r, %scale
   %tybs = fmul float %ty_b, %scale
-  call void @canvas_fill_rect(ptr %canvas, float %txs, float %tys, float %txrs, float %tybs, i32 %tick_rgb, float %tick_a)
+  call void @lml_canvas_fill_rect(ptr %canvas, float %txs, float %tys, float %txrs, float %tybs, i32 %tick_rgb, float %tick_a)
   %ti1 = add i32 %ti, 1
   %tmore = icmp slt i32 %ti1, 5
   br i1 %tmore, label %tick_loop, label %draw_slider
@@ -1573,7 +529,7 @@ draw_slider:
   %trs = fmul float %tr, %scale
   %tts = fmul float %trk_top, %scale
   %tbs = fmul float %trk_bot, %scale
-  call void @canvas_fill_rounded_rect(ptr %canvas, float %tls, float %tts, float %trs, float %tbs, float %trk_rad, i32 %trk_rgb, float %trk_a)
+  call void @lml_canvas_fill_rrect(ptr %canvas, float %tls, float %tts, float %trs, float %tbs, float %trk_rad, i32 %trk_rgb, float %trk_a)
 
   ; Active accent track
   %has_act = fcmp ogt float %thumb_x, %tl
@@ -1581,20 +537,20 @@ draw_slider:
 
 draw_act:
   %thxs = fmul float %thumb_x, %scale
-  call void @canvas_fill_rounded_rect(ptr %canvas, float %tls, float %tts, float %thxs, float %tbs, float %trk_rad, i32 %acc_rgb, float 1.0)
+  call void @lml_canvas_fill_rrect(ptr %canvas, float %tls, float %tts, float %thxs, float %tbs, float %trk_rad, i32 %acc_rgb, float 1.0)
   br label %draw_thumb
 
 draw_thumb:
   %cx = fmul float %thumb_x, %scale
   %cy = fmul float %tcy, %scale
   %outer_r = fmul float 1.000000e+01, %scale ; THUMB_OUTER_RADIUS = 10.0
-  call void @canvas_fill_circle(ptr %canvas, float %cx, float %cy, float %outer_r, i32 %to_rgb, float %to_a)
-  call void @canvas_stroke_circle(ptr %canvas, float %cx, float %cy, float %outer_r, float %scale, i32 %tb_rgb, float %tb_a)
+  call void @lml_canvas_fill_circle(ptr %canvas, float %cx, float %cy, float %outer_r, i32 %to_rgb, float %to_a)
+  call void @lml_canvas_stroke_circle(ptr %canvas, float %cx, float %cy, float %outer_r, float %scale, i32 %tb_rgb, float %tb_a)
 
   %ir1 = select i1 %is_hov, float 6.0, float 5.0
   %ir0 = select i1 %is_prs, float 0x4010CCCCC0000000, float %ir1 ; 4.2
   %ir = fmul float %ir0, %scale
-  call void @canvas_fill_circle(ptr %canvas, float %cx, float %cy, float %ir, i32 %acc_rgb, float 1.0)
+  call void @lml_canvas_fill_circle(ptr %canvas, float %cx, float %cy, float %ir, i32 %acc_rgb, float 1.0)
 
   ; Focus ring around slider if focused
   %is_fk = icmp eq i32 %fk, 1
@@ -1619,7 +575,7 @@ draw_foc:
   %fbs = fmul float %fb, %scale
   %frad = fmul float 4.0, %scale
   %fsw = fmul float 1.5, %scale
-  call void @canvas_stroke_rounded_rect(ptr %canvas, float %fls, float %fts, float %frs, float %fbs, float %frad, float %fsw, i32 %fr_rgb, float %fr_a)
+  call void @lml_canvas_stroke_rrect(ptr %canvas, float %fls, float %fts, float %frs, float %fbs, float %frad, float %fsw, i32 %fr_rgb, float %fr_a)
   br label %rnext
 
 rnext:
@@ -1655,11 +611,11 @@ paint_sb:
   %stts = fmul float %stt, %scale
   %strs = fmul float %str, %scale
   %stbs = fmul float %stb, %scale
-  call void @canvas_fill_rounded_rect(ptr %canvas, float %stls, float %stts, float %strs, float %stbs, float %srad, i32 %sb_rgb, float %sb_a)
+  call void @lml_canvas_fill_rrect(ptr %canvas, float %stls, float %stts, float %strs, float %stbs, float %srad, i32 %sb_rgb, float %sb_a)
   br label %end_clip
 
 end_clip:
-  call void @canvas_reset_clip(ptr %canvas)
+  call void @lml_canvas_reset_clip(ptr %canvas)
   br label %done
 
 done:
@@ -1681,7 +637,7 @@ define internal void @draw_divider_shape(ptr %canvas, ptr %layout, ptr %pal, flo
   %bs = fmul float %b, %scale
   %rgb = call i32 @pal_rgb(ptr %pal, i32 4)
   %a = call float @pal_a(ptr %pal, i32 4)
-  call void @canvas_fill_rect(ptr %canvas, float %ls, float %ts, float %rs, float %bs, i32 %rgb, float %a)
+  call void @lml_canvas_fill_rect(ptr %canvas, float %ls, float %ts, float %rs, float %bs, i32 %rgb, float %a)
   ret void
 }
 
@@ -1747,8 +703,8 @@ bloop:
   %its = fmul float %it, %scale
   %irs = fmul float %ir, %scale
   %ibs = fmul float %ib, %scale
-  call void @canvas_fill_rounded_rect(ptr %canvas, float %ils, float %its, float %irs, float %ibs, float %brad, i32 %fill_rgb, float %fill_a)
-  call void @canvas_stroke_rounded_rect(ptr %canvas, float %ils, float %its, float %irs, float %ibs, float %brad, float %scale, i32 %brd_rgb, float %brd_a)
+  call void @lml_canvas_fill_rrect(ptr %canvas, float %ils, float %its, float %irs, float %ibs, float %brad, i32 %fill_rgb, float %fill_a)
+  call void @lml_canvas_stroke_rrect(ptr %canvas, float %ils, float %its, float %irs, float %ibs, float %brad, float %scale, i32 %brd_rgb, float %brd_a)
 
   %is_fk = icmp eq i32 %fk, 2
   %is_fi = icmp eq i32 %fidx, %i
@@ -1764,7 +720,7 @@ draw_bfoc:
   %fts = fmul float %ft, %scale
   %frs = fmul float %fr, %scale
   %fbs = fmul float %fb, %scale
-  call void @canvas_stroke_rounded_rect(ptr %canvas, float %fls, float %fts, float %frs, float %fbs, float %frad, float %fsw, i32 %fr_rgb, float %fr_a)
+  call void @lml_canvas_stroke_rrect(ptr %canvas, float %fls, float %fts, float %frs, float %fbs, float %frad, float %fsw, i32 %fr_rgb, float %fr_a)
   br label %bnext
 
 bnext:
@@ -1795,7 +751,7 @@ define internal void @draw_window_border(ptr %canvas, ptr %layout, ptr %state, p
   %rb = fmul float %rb0, %scale
   %rgb = call i32 @pal_rgb(ptr %pal, i32 1)
   %a = call float @pal_a(ptr %pal, i32 1)
-  call void @canvas_stroke_rounded_rect(ptr %canvas, float %rl, float %rt, float %rr, float %rb, float %rad, float %scale, i32 %rgb, float %a)
+  call void @lml_canvas_stroke_rrect(ptr %canvas, float %rl, float %rt, float %rr, float %rb, float %rad, float %scale, i32 %rgb, float %a)
   ret void
 }
 
@@ -1803,13 +759,12 @@ define internal void @draw_window_border(ptr %canvas, ptr %layout, ptr %state, p
 ; Pass 2: ClearType Text Drawing
 ; ============================================================================
 
-define internal void @draw_body_text(ptr %dc, ptr %layout, ptr %state, ptr %pal, float %scale) minsize optsize {
+define internal void @draw_body_text(ptr %dc, ptr %fbody, ptr %layout, ptr %state, ptr %pal, float %scale) minsize optsize {
 entry:
   %rc = alloca %struct.Rect, align 4
   %row = alloca %struct.RowLayout, align 4
   %val_buf = alloca [16 x i16], align 2
 
-  %fbody = load ptr, ptr @g_font_body, align 8
   %old_f = call ptr @SelectObject(ptr %dc, ptr %fbody)
 
   %ref_p = getelementptr %struct.RenderState, ptr %state, i64 0, i32 5
@@ -1847,9 +802,9 @@ draw_rows:
   %vts = fmul float %vt, %scale
   %lws = fmul float %lw, %scale
   %vbs = fmul float %vb, %scale
-  %ct = call i32 @mmb_floor_i32(float %vts)
-  %cr = call i32 @mmb_ceil_i32(float %lws)
-  %cb = call i32 @mmb_ceil_i32(float %vbs)
+  %ct = call i32 @lml_floor_i32(float %vts)
+  %cr = call i32 @lml_ceil_i32(float %lws)
+  %cb = call i32 @lml_ceil_i32(float %vbs)
   %icr = call i32 @IntersectClipRect(ptr %dc, i32 0, i32 %ct, i32 %cr, i32 %cb)
 
   %mons_p = getelementptr %struct.RenderState, ptr %state, i64 0, i32 0
@@ -1876,14 +831,14 @@ chk_below:
 paint_row:
   %i64 = zext i32 %i to i64
   %nm_p = getelementptr %struct.MonitorItem, ptr %mons, i64 %i64, i32 1, i64 0
-  %nm_len = call i32 @wstr_len(ptr %nm_p)
+  %nm_len = call i32 @lml_wstr_len(ptr %nm_p)
   %tr = getelementptr %struct.RowLayout, ptr %row, i64 0, i32 1
   call void @to_win32_rect(ptr %tr, float %scale, ptr %rc)
   call void @draw_text_line(ptr %dc, ptr %nm_p, i32 %nm_len, ptr %rc, i32 %fg_rgb, i32 34852)
 
   %brp = getelementptr %struct.MonitorItem, ptr %mons, i64 %i64, i32 2
   %br = load i32, ptr %brp, align 4
-  %vlen = call i32 @wstr_from_u32(ptr %val_buf, i32 16, i32 %br)
+  %vlen = call i32 @lml_wstr_from_u32(ptr %val_buf, i32 16, i32 %br)
   %vr = getelementptr %struct.RowLayout, ptr %row, i64 0, i32 7
   call void @to_win32_rect(ptr %vr, float %scale, ptr %rc)
   call void @draw_text_line(ptr %dc, ptr %val_buf, i32 %vlen, ptr %rc, i32 %fg_rgb, i32 2086)
@@ -1903,7 +858,7 @@ restore_font:
   ret void
 }
 
-define internal void @draw_footer_text(ptr %dc, ptr %layout, ptr %state, ptr %pal, float %scale) minsize optsize {
+define internal void @draw_footer_text(ptr %dc, ptr %fst, ptr %ficon, ptr %layout, ptr %state, ptr %pal, float %scale) minsize optsize {
 entry:
   %rc = alloca %struct.Rect, align 4
   %grf = alloca %struct.RectF, align 4
@@ -1915,12 +870,11 @@ entry:
   ; Optional status/error text on left of footer
   %stp = getelementptr %struct.RenderState, ptr %state, i64 0, i32 7
   %st_str = load ptr, ptr %stp, align 8
-  %st_len = call i32 @wstr_len(ptr %st_str)
+  %st_len = call i32 @lml_wstr_len(ptr %st_str)
   %has_st = icmp sgt i32 %st_len, 0
   br i1 %has_st, label %draw_st, label %draw_icons
 
 draw_st:
-  %fst = load ptr, ptr @g_font_status, align 8
   %old_sf = call ptr @SelectObject(ptr %dc, ptr %fst)
   %strc = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 4
   call void @to_win32_rect(ptr %strc, float %scale, ptr %rc)
@@ -1930,7 +884,6 @@ draw_st:
   br label %draw_icons
 
 draw_icons:
-  %ficon = load ptr, ptr @g_font_icon, align 8
   %old_if = call ptr @SelectObject(ptr %dc, ptr %ficon)
   %wbg_rgb = call i32 @pal_rgb(ptr %pal, i32 0)
   %dmp = getelementptr %struct.RenderState, ptr %state, i64 0, i32 2
@@ -1952,8 +905,8 @@ iloop:
   %fg_rgb = call i32 @pal_rgb(ptr %pal, i32 %fgi)
   %fg_a = call float @pal_a(ptr %pal, i32 %fgi)
 
-  %eff_bg = call i32 @color_over_opaque(i32 %fill_rgb, float %fill_a, i32 %wbg_rgb)
-  %eff_fg = call i32 @color_over_opaque(i32 %fg_rgb, float %fg_a, i32 %eff_bg)
+  %eff_bg = call i32 @lml_color_over(i32 %fill_rgb, float %fill_a, i32 %wbg_rgb)
+  %eff_fg = call i32 @lml_color_over(i32 %fg_rgb, float %fg_a, i32 %eff_bg)
 
   ; Pick glyph and optical nudge (offset_x=1.0 for all; offset_y=0.0 for theme, 1.0 for sync & refresh)
   %is0 = icmp eq i32 %i, 0
@@ -2000,23 +953,25 @@ end_icons:
 ; ============================================================================
 
 define dso_local void @render_destroy() minsize optsize {
-  call void @dib_destroy()
-  call void @fonts_destroy()
+  call void @lml_dib_destroy(ptr @g_dib)
+  call void @lml_font_cache_destroy(ptr @g_font_cache)
   ret void
 }
 
 define dso_local void @render_resize(i32 %w_in, i32 %h_in) minsize optsize {
 entry:
-  %w = call i32 @mmb_iclamp(i32 %w_in, i32 1, i32 10000)
-  %h = call i32 @mmb_iclamp(i32 %h_in, i32 1, i32 10000)
-  %cw = load i32, ptr @g_dib_w, align 4
-  %ch = load i32, ptr @g_dib_h, align 4
+  %w = call i32 @lml_iclamp(i32 %w_in, i32 1, i32 10000)
+  %h = call i32 @lml_iclamp(i32 %h_in, i32 1, i32 10000)
+  %cwp = getelementptr %struct.LmlDib, ptr @g_dib, i64 0, i32 4
+  %chp = getelementptr %struct.LmlDib, ptr @g_dib, i64 0, i32 5
+  %cw = load i32, ptr %cwp, align 4
+  %ch = load i32, ptr %chp, align 4
   %diff1 = icmp ne i32 %cw, %w
   %diff2 = icmp ne i32 %ch, %h
   %diff = or i1 %diff1, %diff2
   br i1 %diff, label %drop, label %done
 drop:
-  call void @dib_destroy()
+  call void @lml_dib_destroy(ptr @g_dib)
   br label %done
 done:
   ret void
@@ -2025,23 +980,25 @@ done:
 define dso_local void @render_paint(ptr %target_hdc, i32 %w_in, i32 %h_in, float %dpi, ptr %layout, ptr %state) minsize optsize {
 entry:
   %pal = alloca %struct.Palette, align 4
-  %canvas = alloca %struct.Canvas, align 8
+  %canvas = alloca %struct.LmlCanvas, align 8
 
-  %w = call i32 @mmb_iclamp(i32 %w_in, i32 1, i32 10000)
-  %h = call i32 @mmb_iclamp(i32 %h_in, i32 1, i32 10000)
+  %w = call i32 @lml_iclamp(i32 %w_in, i32 1, i32 10000)
+  %h = call i32 @lml_iclamp(i32 %h_in, i32 1, i32 10000)
   %sc0 = fdiv float %dpi, 9.600000e+01
-  %scale = call float @mmb_fmax(float %sc0, float 1.0)
-  %dpi0 = call i32 @mmb_round_i32(float %dpi)
-  %dpi_key = call i32 @mmb_iclamp(i32 %dpi0, i32 96, i32 960)
+  %scale = call float @lml_fmax(float %sc0, float 1.0)
+  %dpi0 = call i32 @lml_round_i32(float %dpi)
+  %dpi_key = call i32 @lml_iclamp(i32 %dpi0, i32 96, i32 384)
 
-  %ok_dib = call i32 @dib_ensure(i32 %w, i32 %h)
+  %ok_dib = call i32 @lml_dib_ensure(ptr @g_dib, i32 %w, i32 %h, i32 0)
   %has_dib = icmp ne i32 %ok_dib, 0
   br i1 %has_dib, label %paint, label %done
 
 paint:
-  %dc = load ptr, ptr @g_dib_dc, align 8
-  %bits = load ptr, ptr @g_dib_bits, align 8
-  call void @fonts_ensure(ptr %dc, i32 %dpi_key)
+  %dcp = getelementptr %struct.LmlDib, ptr @g_dib, i64 0, i32 0
+  %dc = load ptr, ptr %dcp, align 8
+  %fbody = call ptr @lml_font_cache_get(ptr @g_font_cache, ptr %dc, i32 %dpi_key, ptr @g_font_specs, i32 3, i32 0)
+  %fstatus = call ptr @lml_font_cache_get(ptr @g_font_cache, ptr %dc, i32 %dpi_key, ptr @g_font_specs, i32 3, i32 1)
+  %ficon = call ptr @lml_font_cache_get(ptr @g_font_cache, ptr %dc, i32 %dpi_key, ptr @g_font_specs, i32 3, i32 2)
 
   %dmp = getelementptr %struct.RenderState, ptr %state, i64 0, i32 2
   %accp = getelementptr %struct.RenderState, ptr %state, i64 0, i32 3
@@ -2052,9 +1009,9 @@ paint:
   %fl = call i32 @GdiFlush()
 
   ; Pass 1: SDF antialiased shapes
-  call void @canvas_init(ptr %canvas, ptr %bits, i32 %w, i32 %h)
+  call void @lml_dib_begin_canvas(ptr @g_dib, ptr %canvas, i32 %w, i32 %h)
   %wbg = call i32 @pal_rgb(ptr %pal, i32 0)
-  call void @canvas_clear(ptr %canvas, i32 %wbg)
+  call void @lml_canvas_clear(ptr %canvas, i32 %wbg)
   call void @draw_body_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale)
   call void @draw_divider_shape(ptr %canvas, ptr %layout, ptr %pal, float %scale)
   call void @draw_footer_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale)
@@ -2062,11 +1019,11 @@ paint:
 
   ; Pass 2: ClearType text via GDI DrawTextW
   %bk = call i32 @SetBkMode(ptr %dc, i32 1) ; TRANSPARENT
-  call void @draw_body_text(ptr %dc, ptr %layout, ptr %state, ptr %pal, float %scale)
-  call void @draw_footer_text(ptr %dc, ptr %layout, ptr %state, ptr %pal, float %scale)
+  call void @draw_body_text(ptr %dc, ptr %fbody, ptr %layout, ptr %state, ptr %pal, float %scale)
+  call void @draw_footer_text(ptr %dc, ptr %fstatus, ptr %ficon, ptr %layout, ptr %state, ptr %pal, float %scale)
 
   ; Single flicker-free BitBlt to window DC
-  %blt = call i32 @BitBlt(ptr %target_hdc, i32 0, i32 0, i32 %w, i32 %h, ptr %dc, i32 0, i32 0, i32 13369376) ; SRCCOPY
+  %blt = call i32 @lml_dib_present(ptr @g_dib, ptr %target_hdc, i32 %w, i32 %h)
   br label %done
 
 done:

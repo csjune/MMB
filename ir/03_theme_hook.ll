@@ -1,13 +1,8 @@
-; 03_theme_hook.ll -- Single-instance mutex, Per-Monitor V2 DPI, work area,
-; Windows theme/accent/uxtheme dark menu, theme helper & watcher threads,
-; and low-level mouse hook (outside-click + notification-area wheel) with polling fallback.
+; 03_theme_hook.ll -- Single-instance lock wrapper, Windows theme toggle helper
+; & watcher threads, and low-level mouse hook (outside-click + notification-area
+; wheel) with polling fallback. Common platform primitives come from lml/win.
 
-target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-target triple = "x86_64-pc-windows-msvc"
-
-%struct.Rect = type { i32, i32, i32, i32 }
 %struct.Point = type { i32, i32 }
-%struct.WorkArea = type { i32, i32, i32, i32, float, i32 }
 
 ; Wake event kinds shared with 07_tray_main.ll
 ; 1 = WAKE_OUTSIDE_CLICK
@@ -17,22 +12,21 @@ target triple = "x86_64-pc-windows-msvc"
 ; 5 = WAKE_MONITOR_EVENT
 declare void @app_post_wake(i32, i32, i32, i32)
 
-; Runtime & Win32 imports
+; lml/core & lml/win imports
 declare ptr @memset(ptr, i32, i64)
-declare i32 @wstr_len(ptr)
-declare i32 @wstr_eq(ptr, ptr)
-declare i32 @wstr_copy(ptr, i32, ptr)
-declare i32 @wstr_append(ptr, i32, ptr)
-declare i64 @mmb_pack_point(i32, i32)
+declare i32 @lml_wstr_eq(ptr, ptr)
+declare i32 @lml_wstr_copy(ptr, i32, ptr)
+declare i32 @lml_wstr_append(ptr, i32, ptr)
+declare i64 @lml_pack_point(i32, i32)
+declare i32 @lml_single_instance_acquire(ptr, ptr)
+declare i32 @lml_theme_system_dark()
+declare i32 @lml_theme_apps_dark()
 
-declare dllimport i32 @GetLastError()
 declare dllimport i64 @GetTickCount64()
 declare dllimport ptr @GetModuleHandleW(ptr)
 declare dllimport i32 @GetModuleFileNameW(ptr, ptr, i32)
 declare dllimport ptr @GetCommandLineW()
-declare dllimport ptr @LoadLibraryW(ptr)
 declare dllimport ptr @GetProcAddress(ptr, ptr)
-declare dllimport ptr @CreateMutexW(ptr, i32, ptr)
 declare dllimport i32 @CloseHandle(ptr)
 declare dllimport ptr @CreateThread(ptr, i64, ptr, ptr, i32, ptr)
 declare dllimport i32 @WaitForSingleObject(ptr, i32)
@@ -44,13 +38,7 @@ declare dllimport void @LeaveCriticalSection(ptr)
 declare dllimport void @InitializeConditionVariable(ptr)
 declare dllimport void @WakeConditionVariable(ptr)
 declare dllimport i32 @SleepConditionVariableCS(ptr, ptr, i32)
-declare dllimport i32 @SetProcessDpiAwarenessContext(ptr)
-declare dllimport i32 @GetDpiForSystem()
-declare dllimport i32 @GetSystemMetricsForDpi(i32, i32)
 declare dllimport i32 @GetCursorPos(ptr)
-declare dllimport ptr @MonitorFromPoint(i64, i32)
-declare dllimport i32 @GetMonitorInfoW(ptr, ptr)
-declare dllimport i32 @GetDpiForMonitor(ptr, i32, ptr, ptr)
 declare dllimport ptr @WindowFromPoint(i64)
 declare dllimport ptr @GetAncestor(ptr, i32)
 declare dllimport i32 @GetClassNameW(ptr, ptr, i32)
@@ -106,27 +94,6 @@ declare dllimport i32 @RegCloseKey(ptr)
     i16 85, i16 115, i16 101,
     i16 76, i16 105, i16 103, i16 104, i16 116,
     i16 84, i16 104, i16 101, i16 109, i16 101, i16 0
-], align 2
-
-; "Software\Microsoft\Windows\CurrentVersion\Explorer\Accent"
-@s_accent_key = private unnamed_addr constant [58 x i16] [
-    i16 83, i16 111, i16 102, i16 116, i16 119, i16 97, i16 114, i16 101, i16 92,
-    i16 77, i16 105, i16 99, i16 114, i16 111, i16 115, i16 111, i16 102, i16 116, i16 92,
-    i16 87, i16 105, i16 110, i16 100, i16 111, i16 119, i16 115, i16 92,
-    i16 67, i16 117, i16 114, i16 114, i16 101, i16 110, i16 116, i16 86, i16 101, i16 114, i16 115, i16 105, i16 111, i16 110, i16 92,
-    i16 69, i16 120, i16 112, i16 108, i16 111, i16 114, i16 101, i16 114, i16 92,
-    i16 65, i16 99, i16 99, i16 101, i16 110, i16 116, i16 0
-], align 2
-
-; "AccentPalette"
-@s_accent_pal = private unnamed_addr constant [14 x i16] [
-    i16 65, i16 99, i16 99, i16 101, i16 110, i16 116,
-    i16 80, i16 97, i16 108, i16 101, i16 116, i16 116, i16 101, i16 0
-], align 2
-
-; "uxtheme.dll"
-@s_uxtheme = private unnamed_addr constant [12 x i16] [
-    i16 117, i16 120, i16 116, i16 104, i16 101, i16 109, i16 101, i16 46, i16 100, i16 108, i16 108, i16 0
 ], align 2
 
 ; "user32.dll"
@@ -192,233 +159,24 @@ declare dllimport i32 @RegCloseKey(ptr)
 @s_quote_sp = private unnamed_addr constant [3 x i16] [i16 34, i16 32, i16 0], align 2
 
 ; ============================================================================
-; Single instance & Desktop DPI / Work area
+; Single instance & Windows Theme toggle helper / watcher
 ; ============================================================================
 
 @g_single_mutex = private global ptr null, align 8
 
 ; Returns: 1 = acquired (proceed), 0 = already running (exit 0), -1 = error
 define dso_local i32 @single_instance_acquire() minsize optsize {
-entry:
-  %h = call ptr @CreateMutexW(ptr null, i32 0, ptr @s_mutex_name)
-  %isnull = icmp eq ptr %h, null
-  br i1 %isnull, label %err, label %chk
-chk:
-  %gle = call i32 @GetLastError()
-  %exists = icmp eq i32 %gle, 183 ; ERROR_ALREADY_EXISTS
-  br i1 %exists, label %dup, label %ok
-dup:
-  %c = call i32 @CloseHandle(ptr %h)
-  ret i32 0
-ok:
-  store ptr %h, ptr @g_single_mutex, align 8
-  ret i32 1
-err:
-  ret i32 -1
-}
-
-define dso_local void @desktop_enable_dpi() minsize optsize {
-  %ctx = inttoptr i64 -4 to ptr ; DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
-  %ok = call i32 @SetProcessDpiAwarenessContext(ptr %ctx)
-  ret void
-}
-
-define dso_local float @desktop_system_scale() minsize optsize {
-  %dpi = call i32 @GetDpiForSystem()
-  %ok = icmp ugt i32 %dpi, 0
-  br i1 %ok, label %calc, label %def
-calc:
-  %df = uitofp i32 %dpi to float
-  %s = fdiv float %df, 9.600000e+01
-  ret float %s
-def:
-  ret float 1.0
-}
-
-define dso_local void @desktop_icon_sizes(ptr %out_small, ptr %out_large) minsize optsize {
-  %dpi = call i32 @GetDpiForSystem()
-  %sm0 = call i32 @GetSystemMetricsForDpi(i32 49, i32 %dpi) ; SM_CXSMICON
-  %lg0 = call i32 @GetSystemMetricsForDpi(i32 11, i32 %dpi) ; SM_CXICON
-  %sm_lt = icmp slt i32 %sm0, 16
-  %sm = select i1 %sm_lt, i32 16, i32 %sm0
-  %lg_lt = icmp slt i32 %lg0, 32
-  %lg = select i1 %lg_lt, i32 32, i32 %lg0
-  store i32 %sm, ptr %out_small, align 4
-  store i32 %lg, ptr %out_large, align 4
-  ret void
-}
-
-define dso_local void @desktop_work_area_near_cursor(ptr %out_wa) minsize optsize {
-entry:
-  %pt = alloca %struct.Point, align 4
-  %mi = alloca [104 x i8], align 4
-  %dx = alloca i32, align 4
-  %dy = alloca i32, align 4
-  %z = call ptr @memset(ptr %out_wa, i32 0, i64 24)
-  %okp = call i32 @GetCursorPos(ptr %pt)
-  %pfail = icmp eq i32 %okp, 0
-  br i1 %pfail, label %done, label %mon
-mon:
-  %xp = getelementptr %struct.Point, ptr %pt, i64 0, i32 0
-  %yp = getelementptr %struct.Point, ptr %pt, i64 0, i32 1
-  %x = load i32, ptr %xp, align 4
-  %y = load i32, ptr %yp, align 4
-  %packed = call i64 @mmb_pack_point(i32 %x, i32 %y)
-  %hmon = call ptr @MonitorFromPoint(i64 %packed, i32 2) ; MONITOR_DEFAULTTONEAREST
-  %mnull = icmp eq ptr %hmon, null
-  br i1 %mnull, label %done, label %info
-info:
-  ; MONITORINFOEXW: 104 bytes; cbSize @ 0, rcWork @ 20 (16 bytes)
-  %mz = call ptr @memset(ptr %mi, i32 0, i64 104)
-  store i32 104, ptr %mi, align 4
-  %okm = call i32 @GetMonitorInfoW(ptr %hmon, ptr %mi)
-  %mfail = icmp eq i32 %okm, 0
-  br i1 %mfail, label %done, label %dpi
-dpi:
-  store i32 96, ptr %dx, align 4
-  store i32 96, ptr %dy, align 4
-  %hr = call i32 @GetDpiForMonitor(ptr %hmon, i32 0, ptr %dx, ptr %dy)
-  %dval = load i32, ptr %dx, align 4
-  %dok1 = icmp sge i32 %hr, 0
-  %dok2 = icmp ugt i32 %dval, 0
-  %dok = and i1 %dok1, %dok2
-  %df = uitofp i32 %dval to float
-  %sc_calc = fdiv float %df, 9.600000e+01
-  %scale = select i1 %dok, float %sc_calc, float 1.0
-
-  %wlp = getelementptr i8, ptr %mi, i64 20
-  %wtp = getelementptr i8, ptr %mi, i64 24
-  %wrp = getelementptr i8, ptr %mi, i64 28
-  %wbp = getelementptr i8, ptr %mi, i64 32
-  %wl = load i32, ptr %wlp, align 4
-  %wt = load i32, ptr %wtp, align 4
-  %wr = load i32, ptr %wrp, align 4
-  %wb = load i32, ptr %wbp, align 4
-
-  %o0 = getelementptr %struct.WorkArea, ptr %out_wa, i64 0, i32 0
-  %o1 = getelementptr %struct.WorkArea, ptr %out_wa, i64 0, i32 1
-  %o2 = getelementptr %struct.WorkArea, ptr %out_wa, i64 0, i32 2
-  %o3 = getelementptr %struct.WorkArea, ptr %out_wa, i64 0, i32 3
-  %o4 = getelementptr %struct.WorkArea, ptr %out_wa, i64 0, i32 4
-  %o5 = getelementptr %struct.WorkArea, ptr %out_wa, i64 0, i32 5
-  store i32 %wl, ptr %o0, align 4
-  store i32 %wt, ptr %o1, align 4
-  store i32 %wr, ptr %o2, align 4
-  store i32 %wb, ptr %o3, align 4
-  store float %scale, ptr %o4, align 4
-  store i32 1, ptr %o5, align 4
-  br label %done
-done:
-  ret void
-}
-
-; ============================================================================
-; Windows Theme, Accent Palette, uxtheme dark menus, helper & watcher
-; ============================================================================
-
-@g_ux_loaded = private global i32 0, align 4
-@g_fn_set_app_mode = private global ptr null, align 8
-@g_fn_flush_menus = private global ptr null, align 8
-
-define private i32 @read_personalize_dark(ptr %val_name) minsize optsize {
-  %val = alloca i32, align 4
-  %sz = alloca i32, align 4
-  store i32 1, ptr %val, align 4
-  store i32 4, ptr %sz, align 4
-  %hkcu = inttoptr i64 -2147483647 to ptr ; HKEY_CURRENT_USER = 0x80000001
-  %st = call i32 @RegGetValueW(ptr %hkcu, ptr @s_personalize, ptr %val_name, i32 16, ptr null, ptr %val, ptr %sz)
-  %ok = icmp eq i32 %st, 0
-  %v = load i32, ptr %val, align 4
-  %eff = select i1 %ok, i32 %v, i32 1
-  %dark = icmp eq i32 %eff, 0
-  %r = zext i1 %dark to i32
-  ret i32 %r
-}
-
-define dso_local i32 @theme_is_dark() minsize optsize {
-  %r = call i32 @read_personalize_dark(ptr @s_sys_light)
+  %r = call i32 @lml_single_instance_acquire(ptr @s_mutex_name, ptr @g_single_mutex)
   ret i32 %r
 }
 
 define dso_local i32 @theme_next_dark() minsize optsize {
-  %sys = call i32 @read_personalize_dark(ptr @s_sys_light)
-  %apps = call i32 @read_personalize_dark(ptr @s_apps_light)
+  %sys = call i32 @lml_theme_system_dark()
+  %apps = call i32 @lml_theme_apps_dark()
   %same = icmp eq i32 %sys, %apps
   %flipped = xor i32 %sys, 1
   %r = select i1 %same, i32 %flipped, i32 %sys
   ret i32 %r
-}
-
-; Returns packed 0x00RRGGBB accent color from Explorer\Accent\AccentPalette.
-define dso_local i32 @theme_accent_rgb(i32 %dark_mode) minsize optsize {
-  %buf = alloca [32 x i8], align 4
-  %sz = alloca i32, align 4
-  store i32 32, ptr %sz, align 4
-  %hkcu = inttoptr i64 -2147483647 to ptr
-  %st = call i32 @RegGetValueW(ptr %hkcu, ptr @s_accent_key, ptr @s_accent_pal, i32 8, ptr null, ptr %buf, ptr %sz)
-  %len = load i32, ptr %sz, align 4
-  %ok1 = icmp eq i32 %st, 0
-  %ok2 = icmp eq i32 %len, 32
-  %ok = and i1 %ok1, %ok2
-  %is_dark = icmp ne i32 %dark_mode, 0
-  br i1 %ok, label %from_pal, label %fallback
-from_pal:
-  %off = select i1 %is_dark, i64 4, i64 16
-  %p0 = getelementptr [32 x i8], ptr %buf, i64 0, i64 %off
-  %off1 = add i64 %off, 1
-  %off2 = add i64 %off, 2
-  %p1 = getelementptr [32 x i8], ptr %buf, i64 0, i64 %off1
-  %p2 = getelementptr [32 x i8], ptr %buf, i64 0, i64 %off2
-  %r8 = load i8, ptr %p0, align 1
-  %g8 = load i8, ptr %p1, align 1
-  %b8 = load i8, ptr %p2, align 1
-  %r32 = zext i8 %r8 to i32
-  %g32 = zext i8 %g8 to i32
-  %b32 = zext i8 %b8 to i32
-  %rs = shl i32 %r32, 16
-  %gs = shl i32 %g32, 8
-  %rg = or i32 %rs, %gs
-  %rgb = or i32 %rg, %b32
-  ret i32 %rgb
-fallback:
-  ; Dark fallback #4CC2FF = 0x4CC2FF (5030655), Light fallback #0067C0 = 0x0067C0 (26560)
-  %def = select i1 %is_dark, i32 5030655, i32 26560
-  ret i32 %def
-}
-
-define dso_local void @theme_set_menu_dark_mode(i32 %dark_mode) minsize optsize {
-entry:
-  %loaded = load i32, ptr @g_ux_loaded, align 4
-  %need = icmp eq i32 %loaded, 0
-  br i1 %need, label %init, label %call_api
-init:
-  store i32 1, ptr @g_ux_loaded, align 4
-  %mod = call ptr @LoadLibraryW(ptr @s_uxtheme)
-  %okm = icmp ne ptr %mod, null
-  br i1 %okm, label %get_procs, label %call_api
-get_procs:
-  %ord135 = inttoptr i64 135 to ptr
-  %ord136 = inttoptr i64 136 to ptr
-  %f1 = call ptr @GetProcAddress(ptr %mod, ptr %ord135)
-  %f2 = call ptr @GetProcAddress(ptr %mod, ptr %ord136)
-  store ptr %f1, ptr @g_fn_set_app_mode, align 8
-  store ptr %f2, ptr @g_fn_flush_menus, align 8
-  br label %call_api
-call_api:
-  %fn1 = load ptr, ptr @g_fn_set_app_mode, align 8
-  %fn2 = load ptr, ptr @g_fn_flush_menus, align 8
-  %ok1 = icmp ne ptr %fn1, null
-  %ok2 = icmp ne ptr %fn2, null
-  %both = and i1 %ok1, %ok2
-  br i1 %both, label %invoke, label %done
-invoke:
-  %is_dark = icmp ne i32 %dark_mode, 0
-  %mode = select i1 %is_dark, i32 2, i32 3 ; ForceDark=2, ForceLight=3
-  %r = call i32 %fn1(i32 %mode)
-  call void %fn2()
-  br label %done
-done:
-  ret void
 }
 
 define private void @broadcast_theme_to_window(ptr %hwnd) minsize optsize {
@@ -657,7 +415,7 @@ loop:
   %wok = icmp eq i32 %ws, 0
   br i1 %wok, label %notify, label %cleanup
 notify:
-  %dark = call i32 @theme_is_dark()
+  %dark = call i32 @lml_theme_system_dark()
   call void @app_post_wake(i32 3, i32 %dark, i32 0, i32 0) ; WAKE_THEME_CHANGED
   br label %loop
 cleanup:
@@ -696,12 +454,12 @@ take:
   %exe_ok = icmp ugt i32 %exe_len, 0
   br i1 %exe_ok, label %build_cmd, label %report_fail
 build_cmd:
-  %c1 = call i32 @wstr_copy(ptr %cmdline, i32 360, ptr @s_quote)
-  %c2 = call i32 @wstr_append(ptr %cmdline, i32 360, ptr %exe)
-  %c3 = call i32 @wstr_append(ptr %cmdline, i32 360, ptr @s_quote_sp)
+  %c1 = call i32 @lml_wstr_copy(ptr %cmdline, i32 360, ptr @s_quote)
+  %c2 = call i32 @lml_wstr_append(ptr %cmdline, i32 360, ptr %exe)
+  %c3 = call i32 @lml_wstr_append(ptr %cmdline, i32 360, ptr @s_quote_sp)
   %td_b = icmp ne i32 %target_dark, 0
   %arg = select i1 %td_b, ptr @s_helper_dark, ptr @s_helper_light
-  %c4 = call i32 @wstr_append(ptr %cmdline, i32 360, ptr %arg)
+  %c4 = call i32 @lml_wstr_append(ptr %cmdline, i32 360, ptr %arg)
 
   %z1 = call ptr @memset(ptr %si, i32 0, i64 104)
   %z2 = call ptr @memset(ptr %pi, i32 0, i64 24)
@@ -793,7 +551,7 @@ fail_no_worker:
 define private i32 @point_in_notification_area(i32 %x, i32 %y) minsize optsize {
 entry:
   %cls = alloca [64 x i16], align 2
-  %pt = call i64 @mmb_pack_point(i32 %x, i32 %y)
+  %pt = call i64 @lml_pack_point(i32 %x, i32 %y)
   %w = call ptr @WindowFromPoint(i64 %pt)
   %wnull = icmp eq ptr %w, null
   br i1 %wnull, label %no, label %root
@@ -803,15 +561,15 @@ root:
   %bad = icmp sle i32 %len, 0
   br i1 %bad, label %no, label %chk1
 chk1:
-  %e1 = call i32 @wstr_eq(ptr %cls, ptr @s_shell_tray)
+  %e1 = call i32 @lml_wstr_eq(ptr %cls, ptr @s_shell_tray)
   %b1 = icmp ne i32 %e1, 0
   br i1 %b1, label %yes, label %chk2
 chk2:
-  %e2 = call i32 @wstr_eq(ptr %cls, ptr @s_overflow_win)
+  %e2 = call i32 @lml_wstr_eq(ptr %cls, ptr @s_overflow_win)
   %b2 = icmp ne i32 %e2, 0
   br i1 %b2, label %yes, label %chk3
 chk3:
-  %e3 = call i32 @wstr_eq(ptr %cls, ptr @s_overflow_xaml)
+  %e3 = call i32 @lml_wstr_eq(ptr %cls, ptr @s_overflow_xaml)
   %b3 = icmp ne i32 %e3, 0
   br i1 %b3, label %yes, label %no
 yes:

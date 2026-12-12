@@ -1,9 +1,6 @@
 ; 02_state_layout.ll -- Monitor state, 5% snap scroll, WheelAccumulator,
 ; tooltip formatter, worker request tracker, and popup layout/hit-testing.
 
-target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-target triple = "x86_64-pc-windows-msvc"
-
 %struct.Rect = type { i32, i32, i32, i32 }
 %struct.RectF = type { float, float, float, float }
 %struct.WorkArea = type { i32, i32, i32, i32, float, i32 }
@@ -36,21 +33,21 @@ target triple = "x86_64-pc-windows-msvc"
 %struct.ApplyOutcome = type { i64, [160 x i16], i32, i32, i32, i32 }
 %struct.SnapshotItem = type { [160 x i16], [128 x i16], i32 }
 
-; External runtime helpers from 01_runtime.ll
-declare float @mmb_fmin(float, float)
-declare float @mmb_fmax(float, float)
-declare float @mmb_fclamp(float, float, float)
-declare i32 @mmb_iclamp(i32, i32, i32)
-declare i32 @mmb_floor_i32(float)
-declare i32 @mmb_ceil_i32(float)
-declare i32 @mmb_round_i32(float)
-declare i32 @wstr_len(ptr)
-declare i32 @wstr_eq(ptr, ptr)
-declare i32 @wstr_copy(ptr, i32, ptr)
-declare i32 @wstr_append(ptr, i32, ptr)
-declare i32 @wstr_append_ch(ptr, i32, i16)
-declare i32 @wstr_from_u32(ptr, i32, i32)
-declare i32 @wstr_append_u32(ptr, i32, i32)
+; External runtime helpers from lml/core
+declare float @lml_fmin(float, float)
+declare float @lml_fmax(float, float)
+declare float @lml_fclamp(float, float, float)
+declare i32 @lml_iclamp(i32, i32, i32)
+declare i32 @lml_floor_i32(float)
+declare i32 @lml_ceil_i32(float)
+declare i32 @lml_round_i32(float)
+declare i32 @lml_wstr_len(ptr)
+declare i32 @lml_wstr_eq(ptr, ptr)
+declare i16 @lml_wch_upper_ascii(i16)
+declare i32 @lml_wstr_copy(ptr, i32, ptr)
+declare i32 @lml_wstr_append(ptr, i32, ptr)
+declare i32 @lml_wstr_append_ch(ptr, i32, i16)
+declare i32 @lml_wstr_from_u32(ptr, i32, i32)
 declare ptr @memset(ptr, i32, i64)
 
 ; ============================================================================
@@ -62,13 +59,48 @@ declare ptr @memset(ptr, i32, i64)
 @g_generation = dso_local global i64 0, align 8
 
 ; UTF-16 string constants for tooltip formatting
-@s_mmb_ver = private unnamed_addr constant [10 x i16] [i16 77, i16 77, i16 66, i16 32, i16 48, i16 46, i16 52, i16 46, i16 48, i16 0], align 2 ; "MMB 0.4.0"
+@s_mmb_ver = private unnamed_addr constant [10 x i16] [i16 77, i16 77, i16 66, i16 32, i16 48, i16 46, i16 53, i16 46, i16 48, i16 0], align 2 ; "MMB 0.5.0"
 @s_bright_prefix = private unnamed_addr constant [13 x i16] [i16 66, i16 114, i16 105, i16 103, i16 104, i16 116, i16 110, i16 101, i16 115, i16 115, i16 58, i16 32, i16 0], align 2 ; "Brightness: "
 @s_colon_sp = private unnamed_addr constant [3 x i16] [i16 58, i16 32, i16 0], align 2 ; ": "
 @s_pct = private unnamed_addr constant [2 x i16] [i16 37, i16 0], align 2 ; "%"
 @s_nl = private unnamed_addr constant [2 x i16] [i16 10, i16 0], align 2 ; "\n"
 @s_nl_plus = private unnamed_addr constant [3 x i16] [i16 10, i16 43, i16 0], align 2 ; "\n+"
 @s_more = private unnamed_addr constant [6 x i16] [i16 32, i16 109, i16 111, i16 114, i16 101, i16 0], align 2 ; " more"
+
+; ============================================================================
+; MMB-specific UTF-16 helpers
+; ============================================================================
+
+define dso_local i32 @wstr_append_u32(ptr %dst, i32 %cap, i32 %val) minsize optsize {
+entry:
+  %num = alloca [16 x i16], align 2
+  %n = call i32 @lml_wstr_from_u32(ptr %num, i32 16, i32 %val)
+  %r = call i32 @lml_wstr_append(ptr %dst, i32 %cap, ptr %num)
+  ret i32 %r
+}
+
+; Normalizes PnP IDs in place: '#' and '/' -> '\', ASCII -> uppercase.
+define dso_local void @wstr_normalize_pnp(ptr %s) minsize optsize {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %norm ]
+  %p = getelementptr i16, ptr %s, i64 %i
+  %c0 = load i16, ptr %p, align 2
+  %end = icmp eq i16 %c0, 0
+  br i1 %end, label %done, label %norm
+norm:
+  %is_hash = icmp eq i16 %c0, 35  ; '#'
+  %is_slash = icmp eq i16 %c0, 47 ; '/'
+  %rep = or i1 %is_hash, %is_slash
+  %c1 = select i1 %rep, i16 92, i16 %c0 ; '\'
+  %c2 = call i16 @lml_wch_upper_ascii(i16 %c1)
+  store i16 %c2, ptr %p, align 2
+  %next = add i64 %i, 1
+  br label %loop
+done:
+  ret void
+}
 
 ; ============================================================================
 ; Brightness scroll math & WheelAccumulator
@@ -97,7 +129,7 @@ loop:
   %dn_step = sub i32 %v_p4_div, 1
   %dn_val = mul i32 %dn_step, 5
   %raw = select i1 %pos, i32 %up_val, i32 %dn_val
-  %v_clamped = call i32 @mmb_iclamp(i32 %raw, i32 0, i32 100)
+  %v_clamped = call i32 @lml_iclamp(i32 %raw, i32 0, i32 100)
   %i1 = add i32 %i, 1
   %more = icmp slt i32 %i1, %count
   br i1 %more, label %loop, label %done
@@ -137,7 +169,7 @@ loop:
   %i = phi i32 [ 0, %entry ], [ %i1, %next ]
   %idx = zext i32 %i to i64
   %idp = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %idx, i32 0, i64 0
-  %eq = call i32 @wstr_eq(ptr %idp, ptr %id_w)
+  %eq = call i32 @lml_wstr_eq(ptr %idp, ptr %id_w)
   %found = icmp ne i32 %eq, 0
   br i1 %found, label %hit, label %next
 hit:
@@ -176,7 +208,7 @@ no_change:
 
 define dso_local void @state_replace_snapshots(i64 %gen, ptr %snaps, i32 %count_in) minsize optsize {
 entry:
-  %count = call i32 @mmb_iclamp(i32 %count_in, i32 0, i32 16)
+  %count = call i32 @lml_iclamp(i32 %count_in, i32 0, i32 16)
   store i64 %gen, ptr @g_generation, align 8
   store i32 %count, ptr @g_monitor_count, align 4
   %empty = icmp eq i32 %count, 0
@@ -188,7 +220,7 @@ loop:
   %src_nm = getelementptr %struct.SnapshotItem, ptr %snaps, i64 %idx, i32 1, i64 0
   %src_br = getelementptr %struct.SnapshotItem, ptr %snaps, i64 %idx, i32 2
   %br0 = load i32, ptr %src_br, align 4
-  %br = call i32 @mmb_iclamp(i32 %br0, i32 0, i32 100)
+  %br = call i32 @lml_iclamp(i32 %br0, i32 0, i32 100)
 
   %dst_id = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %idx, i32 0, i64 0
   %dst_nm = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %idx, i32 1, i64 0
@@ -197,8 +229,8 @@ loop:
   %dst_pd = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %idx, i32 4
   %dst_hp = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %idx, i32 5
 
-  %c1 = call i32 @wstr_copy(ptr %dst_id, i32 160, ptr %src_id)
-  %c2 = call i32 @wstr_copy(ptr %dst_nm, i32 128, ptr %src_nm)
+  %c1 = call i32 @lml_wstr_copy(ptr %dst_id, i32 160, ptr %src_id)
+  %c2 = call i32 @lml_wstr_copy(ptr %dst_nm, i32 128, ptr %src_nm)
   store i32 %br, ptr %dst_br, align 4
   store i32 %br, ptr %dst_cf, align 4
   store i32 %br, ptr %dst_pd, align 4
@@ -219,7 +251,7 @@ define dso_local void @state_clear() minsize optsize {
 
 define dso_local i32 @state_update_brightness(ptr %id_w, i32 %val_in, i32 %sync_all) minsize optsize {
 entry:
-  %val = call i32 @mmb_iclamp(i32 %val_in, i32 0, i32 100)
+  %val = call i32 @lml_iclamp(i32 %val_in, i32 0, i32 100)
   %is_sync = icmp ne i32 %sync_all, 0
   br i1 %is_sync, label %sync_path, label %single_path
 sync_path:
@@ -327,7 +359,7 @@ copy_item:
   %dst_id = getelementptr %struct.BrightnessUpdate, ptr %out, i64 %oidx, i32 1, i64 0
   %dst_val = getelementptr %struct.BrightnessUpdate, ptr %out, i64 %oidx, i32 2
   store i64 %gen, ptr %dst_gen, align 8
-  %c = call i32 @wstr_copy(ptr %dst_id, i32 160, ptr %src_id)
+  %c = call i32 @lml_wstr_copy(ptr %dst_id, i32 160, ptr %src_id)
   store i32 %pv, ptr %dst_val, align 4
   %out_inc = add i32 %out_n, 1
   br label %next
@@ -506,16 +538,16 @@ def:
 
 define private void @elide_name(ptr %dst, i32 %max_chars, ptr %src) minsize optsize {
 entry:
-  %len = call i32 @wstr_len(ptr %src)
+  %len = call i32 @lml_wstr_len(ptr %src)
   %fits = icmp sle i32 %len, %max_chars
   br i1 %fits, label %copy_full, label %copy_elide
 copy_full:
-  %c = call i32 @wstr_copy(ptr %dst, i32 64, ptr %src)
+  %c = call i32 @lml_wstr_copy(ptr %dst, i32 64, ptr %src)
   ret void
 copy_elide:
   %keep = sub i32 %max_chars, 1
   %cap = add i32 %keep, 1
-  %c2 = call i32 @wstr_copy(ptr %dst, i32 %cap, ptr %src)
+  %c2 = call i32 @lml_wstr_copy(ptr %dst, i32 %cap, ptr %src)
   %kidx = zext i32 %c2 to i64
   %ep = getelementptr i16, ptr %dst, i64 %kidx
   store i16 8230, ptr %ep, align 2 ; U+2026 ellipsis
@@ -529,7 +561,7 @@ define dso_local void @state_format_tooltip(ptr %dst128) minsize optsize {
 entry:
   %line = alloca [64 x i16], align 2
   %elided = alloca [64 x i16], align 2
-  %c0 = call i32 @wstr_copy(ptr %dst128, i32 128, ptr @s_mmb_ver)
+  %c0 = call i32 @lml_wstr_copy(ptr %dst128, i32 128, ptr @s_mmb_ver)
   %count = load i32, ptr @g_monitor_count, align 4
   %empty = icmp sle i32 %count, 0
   br i1 %empty, label %done, label %check_equal
@@ -555,10 +587,10 @@ eq_next:
 eq_branch:
   br i1 %all_eq, label %single_summary, label %multi_summary
 single_summary:
-  %a1 = call i32 @wstr_append(ptr %dst128, i32 128, ptr @s_nl)
-  %a2 = call i32 @wstr_append(ptr %dst128, i32 128, ptr @s_bright_prefix)
+  %a1 = call i32 @lml_wstr_append(ptr %dst128, i32 128, ptr @s_nl)
+  %a2 = call i32 @lml_wstr_append(ptr %dst128, i32 128, ptr @s_bright_prefix)
   %a3 = call i32 @wstr_append_u32(ptr %dst128, i32 128, i32 %b0)
-  %a4 = call i32 @wstr_append(ptr %dst128, i32 128, ptr @s_pct)
+  %a4 = call i32 @lml_wstr_append(ptr %dst128, i32 128, ptr @s_pct)
   ret void
 multi_summary:
   ; Budget: 127 total units in szTip; %c0 is the length of @s_mmb_ver.
@@ -574,10 +606,10 @@ mbuild:
   %mbrp = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %midx, i32 2
   %mbr = load i32, ptr %mbrp, align 4
   call void @elide_name(ptr %elided, i32 24, ptr %nmp)
-  %l1 = call i32 @wstr_copy(ptr %line, i32 64, ptr %elided)
-  %l2 = call i32 @wstr_append(ptr %line, i32 64, ptr @s_colon_sp)
+  %l1 = call i32 @lml_wstr_copy(ptr %line, i32 64, ptr %elided)
+  %l2 = call i32 @lml_wstr_append(ptr %line, i32 64, ptr @s_colon_sp)
   %l3 = call i32 @wstr_append_u32(ptr %line, i32 64, i32 %mbr)
-  %l4 = call i32 @wstr_append(ptr %line, i32 64, ptr @s_pct)
+  %l4 = call i32 @lml_wstr_append(ptr %line, i32 64, ptr @s_pct)
 
   %shown = add i32 %mi, 1
   %rem = sub i32 %count, %shown
@@ -590,17 +622,17 @@ mbuild:
   %fits_line = icmp sle i32 %total_need, 127
   br i1 %fits_line, label %m_append, label %m_overflow
 m_append:
-  %ma1 = call i32 @wstr_append(ptr %dst128, i32 128, ptr @s_nl)
-  %new_len = call i32 @wstr_append(ptr %dst128, i32 128, ptr %line)
+  %ma1 = call i32 @lml_wstr_append(ptr %dst128, i32 128, ptr @s_nl)
+  %new_len = call i32 @lml_wstr_append(ptr %dst128, i32 128, ptr %line)
   %mi1 = add i32 %mi, 1
   br label %m_appended
 m_appended:
   br label %mloop
 m_overflow:
   %left = sub i32 %count, %mi
-  %ov1 = call i32 @wstr_append(ptr %dst128, i32 128, ptr @s_nl_plus)
+  %ov1 = call i32 @lml_wstr_append(ptr %dst128, i32 128, ptr @s_nl_plus)
   %ov2 = call i32 @wstr_append_u32(ptr %dst128, i32 128, i32 %left)
-  %ov3 = call i32 @wstr_append(ptr %dst128, i32 128, ptr @s_more)
+  %ov3 = call i32 @lml_wstr_append(ptr %dst128, i32 128, ptr @s_more)
   br label %done
 done:
   ret void
@@ -655,7 +687,7 @@ nonempty:
 join:
   %body = phi float [ 1.040000e+02, %empty ], [ %ch, %nonempty ]
   %raw = fadd float 7.500000e+01, %body
-  %clamped = call float @mmb_fclamp(float %raw, float 1.480000e+02, float 5.600000e+02)
+  %clamped = call float @lml_fclamp(float %raw, float 1.480000e+02, float 5.600000e+02)
   ret float %clamped
 }
 
@@ -668,7 +700,7 @@ define dso_local i32 @layout_clamp_work_area(i32 %val, i32 %start, i32 %end, i32
 ret_min:
   ret i32 %minv
 do_clamp:
-  %r = call i32 @mmb_iclamp(i32 %val, i32 %minv, i32 %maxv)
+  %r = call i32 @lml_iclamp(i32 %val, i32 %minv, i32 %maxv)
   ret i32 %r
 }
 
@@ -690,20 +722,20 @@ with_wa:
   %ar = load i32, ptr %rp, align 4
   %ab = load i32, ptr %bp, align 4
   %asc0 = load float, ptr %sp, align 4
-  %asc = call float @mmb_fmax(float %asc0, float 1.0)
+  %asc = call float @lml_fmax(float %asc0, float 1.0)
   %ah_px0 = sub i32 %ab, %at
   %ah_px = sub i32 %ah_px0, 24
   %ah_f = sitofp i32 %ah_px to float
   %ah_dip0 = fdiv float %ah_f, %asc
-  %ah_dip = call float @mmb_fmax(float %ah_dip0, float 1.480000e+02)
-  %log_h = call float @mmb_fmin(float %base_h, float %ah_dip)
+  %ah_dip = call float @lml_fmax(float %ah_dip0, float 1.480000e+02)
+  %log_h = call float @lml_fmin(float %base_h, float %ah_dip)
 
   %wf = fmul float 3.480000e+02, %asc
   %hf = fmul float %log_h, %asc
-  %w0 = call i32 @mmb_ceil_i32(float %wf)
-  %h0 = call i32 @mmb_ceil_i32(float %hf)
-  %w = call i32 @mmb_iclamp(i32 %w0, i32 1, i32 10000)
-  %h = call i32 @mmb_iclamp(i32 %h0, i32 1, i32 10000)
+  %w0 = call i32 @lml_ceil_i32(float %wf)
+  %h0 = call i32 @lml_ceil_i32(float %hf)
+  %w = call i32 @lml_iclamp(i32 %w0, i32 1, i32 10000)
+  %h = call i32 @lml_iclamp(i32 %h0, i32 1, i32 10000)
   %tx0 = sub i32 %ar, %w
   %tx = sub i32 %tx0, 12
   %ty0 = sub i32 %ab, %h
@@ -712,13 +744,13 @@ with_wa:
   %py = call i32 @layout_clamp_work_area(i32 %ty, i32 %at, i32 %ab, i32 %h)
   br label %store
 no_wa:
-  %fsc = call float @mmb_fmax(float %fallback_scale, float 1.0)
+  %fsc = call float @lml_fmax(float %fallback_scale, float 1.0)
   %wf2 = fmul float 3.480000e+02, %fsc
   %hf2 = fmul float %base_h, %fsc
-  %w20 = call i32 @mmb_ceil_i32(float %wf2)
-  %h20 = call i32 @mmb_ceil_i32(float %hf2)
-  %w2 = call i32 @mmb_iclamp(i32 %w20, i32 1, i32 10000)
-  %h2 = call i32 @mmb_iclamp(i32 %h20, i32 1, i32 10000)
+  %w20 = call i32 @lml_ceil_i32(float %wf2)
+  %h20 = call i32 @lml_ceil_i32(float %hf2)
+  %w2 = call i32 @lml_iclamp(i32 %w20, i32 1, i32 10000)
+  %h2 = call i32 @lml_iclamp(i32 %h20, i32 1, i32 10000)
   br label %store
 store:
   %fx = phi i32 [ %px, %with_wa ], [ 12, %no_wa ]
@@ -754,9 +786,9 @@ define private void @set_rectf(ptr %r, float %x, float %y, float %w, float %h) m
 }
 
 define dso_local void @layout_compute(float %logical_height, i32 %count, ptr %out) minsize optsize {
-  %h = call float @mmb_fmax(float %logical_height, float 1.480000e+02)
+  %h = call float @lml_fmax(float %logical_height, float 1.480000e+02)
   %body_h0 = fsub float %h, 7.500000e+01
-  %body_h = call float @mmb_fmax(float %body_h0, float 0.0)
+  %body_h = call float @lml_fmax(float %body_h0, float 0.0)
   %div_y = fadd float %body_h, 2.000000e+01
   %footer_y = fadd float %div_y, 1.000000e+00
   %btn_y = fadd float %footer_y, 1.000000e+01
@@ -784,7 +816,7 @@ define dso_local void @layout_compute(float %logical_height, i32 %count, ptr %ou
 
   %ch = call float @layout_content_height(i32 %count)
   %ms0 = fsub float %ch, %body_h
-  %ms = call float @mmb_fmax(float %ms0, float 0.0)
+  %ms = call float @lml_fmax(float %ms0, float 0.0)
   %chp = getelementptr %struct.PopupLayout, ptr %out, i64 0, i32 8
   %msp = getelementptr %struct.PopupLayout, ptr %out, i64 0, i32 9
   store float %ch, ptr %chp, align 4
@@ -847,10 +879,10 @@ calc:
 build:
   %ratio = fdiv float %th, %ch
   %raw_thumb = fmul float %th, %ratio
-  %min_t = call float @mmb_fmin(float 2.800000e+01, float %th)
-  %thumb_h = call float @mmb_fclamp(float %raw_thumb, float %min_t, float %th)
+  %min_t = call float @lml_fmin(float 2.800000e+01, float %th)
+  %thumb_h = call float @lml_fclamp(float %raw_thumb, float %min_t, float %th)
   %prog0 = fdiv float %scroll, %ms
-  %prog = call float @mmb_fclamp(float %prog0, float 0.0, float 1.0)
+  %prog = call float @lml_fclamp(float %prog0, float 0.0, float 1.0)
   %travel = fsub float %th, %thumb_h
   %off = fmul float %prog, %travel
   %thumb_top = fadd float %vt, %off
@@ -951,11 +983,11 @@ none:
 }
 
 define dso_local float @layout_slider_x(i32 %value, float %left, float %right) minsize optsize {
-  %cl = call i32 @mmb_iclamp(i32 %value, i32 0, i32 100)
+  %cl = call i32 @lml_iclamp(i32 %value, i32 0, i32 100)
   %cf = sitofp i32 %cl to float
   %t = fdiv float %cf, 1.000000e+02
   %span0 = fsub float %right, %left
-  %span = call float @mmb_fmax(float %span0, float 0.0)
+  %span = call float @lml_fmax(float %span0, float 0.0)
   %off = fmul float %span, %t
   %r = fadd float %left, %off
   ret float %r
@@ -971,9 +1003,9 @@ calc:
   %d = fsub float %mx, %left
   %ratio = fdiv float %d, %range
   %steps_f = fmul float %ratio, 2.000000e+01 ; * 100 / 5
-  %snapped_i = call i32 @mmb_round_i32(float %steps_f)
+  %snapped_i = call i32 @lml_round_i32(float %steps_f)
   %val = mul i32 %snapped_i, 5
-  %cl = call i32 @mmb_iclamp(i32 %val, i32 0, i32 100)
+  %cl = call i32 @lml_iclamp(i32 %val, i32 0, i32 100)
   ret i32 %cl
 }
 
@@ -998,7 +1030,7 @@ ret0:
 calc:
   %d = fsub float %thumb_top, %t_top
   %p0 = fdiv float %d, %travel
-  %p = call float @mmb_fclamp(float %p0, float 0.0, float 1.0)
+  %p = call float @lml_fclamp(float %p0, float 0.0, float 1.0)
   %res = fmul float %p, %ms
   ret float %res
 }
@@ -1010,7 +1042,7 @@ define dso_local float @layout_scroll_reveal_row(i32 %index, float %cur, float %
   %above = fcmp olt float %rtop, %cur
   br i1 %above, label %clamp_top, label %chk_bot
 clamp_top:
-  %r1 = call float @mmb_fclamp(float %rtop, float 0.0, float %max_scroll)
+  %r1 = call float @lml_fclamp(float %rtop, float 0.0, float %max_scroll)
   ret float %r1
 chk_bot:
   %view_bot = fadd float %cur, %body_h
@@ -1018,31 +1050,11 @@ chk_bot:
   br i1 %below, label %clamp_bot, label %keep
 clamp_bot:
   %want = fsub float %rbot, %body_h
-  %r2 = call float @mmb_fclamp(float %want, float 0.0, float %max_scroll)
+  %r2 = call float @lml_fclamp(float %want, float 0.0, float %max_scroll)
   ret float %r2
 keep:
-  %r3 = call float @mmb_fclamp(float %cur, float 0.0, float %max_scroll)
+  %r3 = call float @lml_fclamp(float %cur, float 0.0, float %max_scroll)
   ret float %r3
-}
-
-define dso_local i32 @layout_point_in_rect(i32 %x, i32 %y, ptr %r) minsize optsize {
-  %lp = getelementptr %struct.Rect, ptr %r, i64 0, i32 0
-  %tp = getelementptr %struct.Rect, ptr %r, i64 0, i32 1
-  %rp = getelementptr %struct.Rect, ptr %r, i64 0, i32 2
-  %bp = getelementptr %struct.Rect, ptr %r, i64 0, i32 3
-  %l = load i32, ptr %lp, align 4
-  %t = load i32, ptr %tp, align 4
-  %ri = load i32, ptr %rp, align 4
-  %b = load i32, ptr %bp, align 4
-  %c1 = icmp sge i32 %x, %l
-  %c2 = icmp slt i32 %x, %ri
-  %c3 = icmp sge i32 %y, %t
-  %c4 = icmp slt i32 %y, %b
-  %a = and i1 %c1, %c2
-  %c = and i1 %c3, %c4
-  %ok = and i1 %a, %c
-  %res = zext i1 %ok to i32
-  ret i32 %res
 }
 
 ; ============================================================================
@@ -1131,7 +1143,7 @@ entry:
   %ucp = getelementptr [4 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 2
   store i64 %req_id, ptr %idp, align 8
   store i64 0, ptr %stp, align 8
-  %n = call i32 @mmb_iclamp(i32 %count, i32 0, i32 16)
+  %n = call i32 @lml_iclamp(i32 %count, i32 0, i32 16)
   store i32 %n, ptr %ucp, align 4
   %has = icmp sgt i32 %n, 0
   %non_null = icmp ne ptr %updates, null
@@ -1370,7 +1382,7 @@ dedup_loop:
   %o64 = zext i32 %oi to i64
   %dst_chk = getelementptr %struct.BrightnessUpdate, ptr %out_updates, i64 %o64
   %dst_id = getelementptr %struct.BrightnessUpdate, ptr %dst_chk, i64 0, i32 1, i64 0
-  %eq = call i32 @wstr_eq(ptr %dst_id, ptr %src_id)
+  %eq = call i32 @lml_wstr_eq(ptr %dst_id, ptr %src_id)
   %same = icmp ne i32 %eq, 0
   br i1 %same, label %overwrite, label %dedup_next
 dedup_next:

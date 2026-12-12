@@ -2,9 +2,6 @@
 ; TaskbarCreated recovery, dark/light context menu, timers, cross-thread
 ; wakeup queue), AppController orchestration, and WinMainCRTStartup.
 
-target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-target triple = "x86_64-pc-windows-msvc"
-
 ; ============================================================================
 ; Shared types
 ; ============================================================================
@@ -31,6 +28,8 @@ target triple = "x86_64-pc-windows-msvc"
 
 ; Cross-thread wakeup message slot
 %struct.WakeItem = type { i32, i32, i32, i32 }
+; lml/tray state
+%struct.LmlTray = type { ptr, i32, i32, i32, i32, ptr, [128 x i16] }
 
 ; ============================================================================
 ; External globals & functions from 01..06
@@ -42,12 +41,12 @@ target triple = "x86_64-pc-windows-msvc"
 @g_refresh_coalesced = external global i32
 
 ; 01_runtime.ll
-declare void @mmb_free(ptr)
+declare void @lml_free(ptr)
 declare ptr @memset(ptr, i32, i64)
 declare ptr @memcpy(ptr, ptr, i64)
-declare i32 @mmb_iclamp(i32, i32, i32)
-declare i32 @wstr_copy(ptr, i32, ptr)
-declare i32 @wstr_eq(ptr, ptr)
+declare i32 @lml_iclamp(i32, i32, i32)
+declare i32 @lml_wstr_copy(ptr, i32, ptr)
+declare i32 @lml_wstr_eq(ptr, ptr)
 
 ; 02_state_layout.ll
 declare i32 @state_brightness_after_scroll(i32, i32)
@@ -63,7 +62,6 @@ declare i32 @state_reconcile_apply(ptr, i32)
 declare void @state_rollback_reset(ptr, i32)
 declare i32 @state_brightness_for(ptr)
 declare void @state_format_tooltip(ptr)
-declare i32 @layout_point_in_rect(i32, i32, ptr)
 declare i64 @req_alloc_id()
 declare i32 @req_apply_now_or_when_idle()
 declare i32 @req_request_refresh(ptr)
@@ -76,13 +74,23 @@ declare i32 @req_finish(i64)
 declare i32 @req_collect_inflight(ptr, i32)
 declare void @req_reset()
 
+; lml/win & lml/tray
+declare void @lml_enable_per_monitor_dpi()
+declare void @lml_icon_sizes(ptr, ptr)
+declare i32 @lml_theme_system_dark()
+declare i32 @lml_theme_accent_rgb(i32)
+declare void @lml_theme_set_menu_dark(i32)
+declare i32 @lml_point_in_rect(i32, i32, ptr)
+declare void @lml_tray_init(ptr, ptr, i32, i32)
+declare i32 @lml_tray_add(ptr, ptr, ptr)
+declare i32 @lml_tray_set_icon(ptr, ptr)
+declare i32 @lml_tray_set_tooltip(ptr, ptr)
+declare i32 @lml_tray_remove(ptr)
+declare i32 @lml_tray_get_rect(ptr, ptr)
+declare i32 @lml_tray_register_taskbar_msg(ptr)
+
 ; 03_theme_hook.ll
 declare i32 @single_instance_acquire()
-declare void @desktop_enable_dpi()
-declare void @desktop_icon_sizes(ptr, ptr)
-declare i32 @theme_is_dark()
-declare i32 @theme_accent_rgb(i32)
-declare void @theme_set_menu_dark_mode(i32)
 declare i32 @theme_run_helper_if_requested()
 declare void @theme_start_workers()
 declare void @theme_request_toggle()
@@ -132,8 +140,6 @@ declare dllimport i32 @TranslateMessage(ptr)
 declare dllimport i64 @DispatchMessageW(ptr)
 declare dllimport i32 @PostMessageW(ptr, i32, i64, i64)
 declare dllimport void @PostQuitMessage(i32)
-declare dllimport i32 @RegisterWindowMessageW(ptr)
-declare dllimport i32 @ChangeWindowMessageFilterEx(ptr, i32, i32, ptr)
 declare dllimport i64 @SetTimer(ptr, i64, i32, ptr)
 declare dllimport i32 @KillTimer(ptr, i64)
 declare dllimport i32 @SetForegroundWindow(ptr)
@@ -143,8 +149,6 @@ declare dllimport i32 @AppendMenuW(ptr, i32, i64, ptr)
 declare dllimport i32 @TrackPopupMenu(ptr, i32, i32, i32, i32, ptr, ptr)
 declare dllimport i32 @DestroyMenu(ptr)
 declare dllimport i32 @MessageBoxW(ptr, ptr, ptr, i32)
-declare dllimport i32 @Shell_NotifyIconW(i32, ptr)
-declare dllimport i32 @Shell_NotifyIconGetRect(ptr, ptr)
 
 ; ============================================================================
 ; Globals & UTF-16 constants
@@ -152,7 +156,6 @@ declare dllimport i32 @Shell_NotifyIconGetRect(ptr, ptr)
 
 @w_tray_class = private unnamed_addr constant [14 x i16] [i16 77, i16 109, i16 98, i16 84, i16 114, i16 97, i16 121, i16 87, i16 105, i16 110, i16 100, i16 111, i16 119, i16 0], align 2 ; "MmbTrayWindow"
 @w_app_title = private unnamed_addr constant [4 x i16] [i16 77, i16 77, i16 66, i16 0], align 2 ; "MMB"
-@w_taskbar_created = private unnamed_addr constant [15 x i16] [i16 84, i16 97, i16 115, i16 107, i16 98, i16 97, i16 114, i16 67, i16 114, i16 101, i16 97, i16 116, i16 101, i16 100, i16 0], align 2 ; "TaskbarCreated"
 @w_menu_toggle = private unnamed_addr constant [10 x i16] [i16 83, i16 104, i16 111, i16 119, i16 47, i16 72, i16 105, i16 100, i16 101, i16 0], align 2 ; "Show/Hide"
 @w_menu_quit = private unnamed_addr constant [5 x i16] [i16 81, i16 117, i16 105, i16 116, i16 0], align 2 ; "Quit"
 @w_empty = private unnamed_addr constant [1 x i16] [i16 0], align 2
@@ -177,13 +180,10 @@ declare dllimport i32 @Shell_NotifyIconGetRect(ptr, ptr)
 @g_wake_head = internal global i32 0, align 4
 @g_wake_tail = internal global i32 0, align 4
 
-; Tray window & icon state
+; Tray window & icon state (via lml/tray)
 @g_tray_hwnd = internal global ptr null, align 8
 @g_taskbar_msg = internal global i32 0, align 4
-@g_tray_shown = internal global i32 0, align 4
-@g_tray_v4 = internal global i32 0, align 4
-@g_tray_cur_icon = internal global ptr null, align 8
-@g_tray_tooltip = internal global [128 x i16] zeroinitializer, align 2
+@g_tray = internal global %struct.LmlTray zeroinitializer, align 8
 
 ; Loaded HICON handles
 @g_icon_app_large = internal global ptr null, align 8
@@ -202,7 +202,6 @@ declare dllimport i32 @Shell_NotifyIconGetRect(ptr, ptr)
 ; Reusable global scratch arrays (avoid large stack allocas -> zero __chkstk)
 @g_send_updates = internal global [16 x %struct.BrightnessUpdate] zeroinitializer, align 8
 @g_saved_updates = internal global [16 x %struct.BrightnessUpdate] zeroinitializer, align 8
-@g_nid_buf = internal global [976 x i8] zeroinitializer, align 8
 
 ; ============================================================================
 ; Cross-thread wakeup queue (called from hook / theme / monitor threads)
@@ -311,120 +310,17 @@ done_unlock:
 }
 
 ; ============================================================================
-; Tray Host Helpers (Shell_NotifyIconW, Timers, Context Menu)
+; Tray Host Helpers (lml/tray, Timers, Context Menu)
 ; ============================================================================
-
-define internal void @tray_init_nid(ptr %hwnd) minsize optsize {
-  %z = call ptr @memset(ptr @g_nid_buf, i32 0, i64 976)
-  store i32 976, ptr @g_nid_buf, align 4
-  %p8 = getelementptr i8, ptr @g_nid_buf, i64 8
-  store ptr %hwnd, ptr %p8, align 8
-  %p16 = getelementptr i8, ptr @g_nid_buf, i64 16
-  store i32 1, ptr %p16, align 4 ; uID = 1
-  ret void
-}
-
-define internal i32 @tray_add_icon(ptr %hwnd, ptr %icon, ptr %tip) minsize optsize {
-entry:
-  call void @tray_init_nid(ptr %hwnd)
-  %p20 = getelementptr i8, ptr @g_nid_buf, i64 20
-  store i32 135, ptr %p20, align 4 ; NIF_MESSAGE|NIF_ICON|NIF_TIP|NIF_SHOWTIP
-  %p24 = getelementptr i8, ptr @g_nid_buf, i64 24
-  store i32 32769, ptr %p24, align 4 ; WM_APP_TRAY = WM_APP + 1
-  %p32 = getelementptr i8, ptr @g_nid_buf, i64 32
-  store ptr %icon, ptr %p32, align 8
-  %p40 = getelementptr i8, ptr @g_nid_buf, i64 40
-  %ct = call i32 @wstr_copy(ptr %p40, i32 128, ptr %tip)
-  %ok = call i32 @Shell_NotifyIconW(i32 0, ptr @g_nid_buf) ; NIM_ADD = 0
-  %added = icmp ne i32 %ok, 0
-  br i1 %added, label %set_ver, label %fail
-
-set_ver:
-  call void @tray_init_nid(ptr %hwnd)
-  %p816 = getelementptr i8, ptr @g_nid_buf, i64 816
-  store i32 4, ptr %p816, align 4 ; NOTIFYICON_VERSION_4 = 4
-  %v4 = call i32 @Shell_NotifyIconW(i32 4, ptr @g_nid_buf) ; NIM_SETVERSION = 4
-  %is_v4 = icmp ne i32 %v4, 0
-  %v4_i = zext i1 %is_v4 to i32
-  store i32 %v4_i, ptr @g_tray_v4, align 4
-  store i32 1, ptr @g_tray_shown, align 4
-  ret i32 1
-
-fail:
-  ret i32 0
-}
-
-define internal void @tray_set_icon(ptr %icon) minsize optsize {
-entry:
-  store ptr %icon, ptr @g_tray_cur_icon, align 8
-  %shown = load i32, ptr @g_tray_shown, align 4
-  %h = load ptr, ptr @g_tray_hwnd, align 8
-  %ok1 = icmp ne i32 %shown, 0
-  %ok2 = icmp ne ptr %h, null
-  %ok = and i1 %ok1, %ok2
-  br i1 %ok, label %mod, label %done
-mod:
-  call void @tray_init_nid(ptr %h)
-  %v4 = load i32, ptr @g_tray_v4, align 4
-  %is_v4 = icmp ne i32 %v4, 0
-  %flags = select i1 %is_v4, i32 130, i32 2 ; NIF_ICON | (NIF_SHOWTIP if v4)
-  %p20 = getelementptr i8, ptr @g_nid_buf, i64 20
-  store i32 %flags, ptr %p20, align 4
-  %p32 = getelementptr i8, ptr @g_nid_buf, i64 32
-  store ptr %icon, ptr %p32, align 8
-  %r = call i32 @Shell_NotifyIconW(i32 1, ptr @g_nid_buf) ; NIM_MODIFY = 1
-  br label %done
-done:
-  ret void
-}
-
-define internal void @tray_set_tooltip(ptr %tip) minsize optsize {
-entry:
-  %same = call i32 @wstr_eq(ptr @g_tray_tooltip, ptr %tip)
-  %is_same = icmp ne i32 %same, 0
-  br i1 %is_same, label %done, label %upd
-upd:
-  %cp = call i32 @wstr_copy(ptr @g_tray_tooltip, i32 128, ptr %tip)
-  %shown = load i32, ptr @g_tray_shown, align 4
-  %h = load ptr, ptr @g_tray_hwnd, align 8
-  %ok1 = icmp ne i32 %shown, 0
-  %ok2 = icmp ne ptr %h, null
-  %ok = and i1 %ok1, %ok2
-  br i1 %ok, label %mod, label %done
-mod:
-  call void @tray_init_nid(ptr %h)
-  %v4 = load i32, ptr @g_tray_v4, align 4
-  %is_v4 = icmp ne i32 %v4, 0
-  %flags = select i1 %is_v4, i32 132, i32 4 ; NIF_TIP | (NIF_SHOWTIP if v4)
-  %p20 = getelementptr i8, ptr @g_nid_buf, i64 20
-  store i32 %flags, ptr %p20, align 4
-  %p40 = getelementptr i8, ptr @g_nid_buf, i64 40
-  %c2 = call i32 @wstr_copy(ptr %p40, i32 128, ptr @g_tray_tooltip)
-  %r = call i32 @Shell_NotifyIconW(i32 1, ptr @g_nid_buf) ; NIM_MODIFY = 1
-  br label %done
-done:
-  ret void
-}
 
 define internal i32 @tray_point_is_over_icon(i32 %x, i32 %y) minsize optsize {
 entry:
-  %id = alloca [40 x i8], align 8
   %rc = alloca %struct.Rect, align 4
-  %h = load ptr, ptr @g_tray_hwnd, align 8
-  %ok = icmp ne ptr %h, null
-  br i1 %ok, label %query, label %no
-query:
-  %z = call ptr @memset(ptr %id, i32 0, i64 40)
-  store i32 40, ptr %id, align 4
-  %p8 = getelementptr i8, ptr %id, i64 8
-  store ptr %h, ptr %p8, align 8
-  %p16 = getelementptr i8, ptr %id, i64 16
-  store i32 1, ptr %p16, align 4 ; uID = 1
-  %hr = call i32 @Shell_NotifyIconGetRect(ptr %id, ptr %rc)
-  %good = icmp sge i32 %hr, 0
+  %ok = call i32 @lml_tray_get_rect(ptr @g_tray, ptr %rc)
+  %good = icmp ne i32 %ok, 0
   br i1 %good, label %chk, label %no
 chk:
-  %in = call i32 @layout_point_in_rect(i32 %x, i32 %y, ptr %rc)
+  %in = call i32 @lml_point_in_rect(i32 %x, i32 %y, ptr %rc)
   ret i32 %in
 no:
   ret i32 0
@@ -436,7 +332,7 @@ entry:
   %ok = icmp ne ptr %h, null
   br i1 %ok, label %set, label %done
 set:
-  %ms = call i32 @mmb_iclamp(i32 %ms_in, i32 1, i32 600000)
+  %ms = call i32 @lml_iclamp(i32 %ms_in, i32 1, i32 600000)
   %tid = zext i32 %timer_id to i64
   %r = call i64 @SetTimer(ptr %h, i64 %tid, i32 %ms, ptr null)
   br label %done
@@ -517,6 +413,7 @@ done:
 
 define internal i64 @tray_wnd_proc(ptr %hwnd, i32 %msg, i64 %wparam, i64 %lparam) minsize optsize {
 entry:
+  %tip_tmp = alloca [128 x i16], align 2
   switch i32 %msg, label %chk_tb [
     i32 32770, label %m_wake    ; WM_APP + 2
     i32 32771, label %m_release ; WM_APP + 3
@@ -551,7 +448,8 @@ t_out:
   ret i64 0
 
 m_tray:
-  %v4 = load i32, ptr @g_tray_v4, align 4
+  %v4p = getelementptr %struct.LmlTray, ptr @g_tray, i64 0, i32 4
+  %v4 = load i32, ptr %v4p, align 4
   %is_v4 = icmp ne i32 %v4, 0
   %lp32 = trunc i64 %lparam to i32
   %lp16 = and i32 %lp32, 65535
@@ -604,7 +502,8 @@ m_quit:
 
 chk_tb:
   %tb_msg = load i32, ptr @g_taskbar_msg, align 4
-  %shown = load i32, ptr @g_tray_shown, align 4
+  %shp = getelementptr %struct.LmlTray, ptr @g_tray, i64 0, i32 3
+  %shown = load i32, ptr %shp, align 4
   %tb_ok1 = icmp ne i32 %tb_msg, 0
   %tb_ok2 = icmp eq i32 %msg, %tb_msg
   %tb_ok3 = icmp ne i32 %shown, 0
@@ -613,8 +512,11 @@ chk_tb:
   br i1 %is_tb, label %readd_tray, label %def
 
 readd_tray:
-  %ic = load ptr, ptr @g_tray_cur_icon, align 8
-  %re = call i32 @tray_add_icon(ptr %hwnd, ptr %ic, ptr @g_tray_tooltip)
+  %icp = getelementptr %struct.LmlTray, ptr @g_tray, i64 0, i32 5
+  %ic = load ptr, ptr %icp, align 8
+  %tipp = getelementptr %struct.LmlTray, ptr @g_tray, i64 0, i32 6
+  %cp_tip = call i32 @lml_wstr_copy(ptr %tip_tmp, i32 128, ptr %tipp)
+  %re = call i32 @lml_tray_add(ptr @g_tray, ptr %ic, ptr %tip_tmp)
   ret i64 0
 
 ret0:
@@ -630,7 +532,7 @@ def:
 ; ============================================================================
 
 define internal void @app_set_status(ptr %msg_w) minsize optsize {
-  %cp = call i32 @wstr_copy(ptr @g_app_status, i32 160, ptr %msg_w)
+  %cp = call i32 @lml_wstr_copy(ptr @g_app_status, i32 160, ptr %msg_w)
   call void @popup_set_status(ptr @g_app_status)
   ret void
 }
@@ -644,7 +546,7 @@ define internal void @app_set_refreshing(i32 %rf) minsize optsize {
 define internal void @app_sync_monitor_views() minsize optsize {
   %tip = alloca [128 x i16], align 2
   call void @state_format_tooltip(ptr %tip)
-  call void @tray_set_tooltip(ptr %tip)
+  %rt = call i32 @lml_tray_set_tooltip(ptr @g_tray, ptr %tip)
   call void @popup_sync_monitors()
   ret void
 }
@@ -658,12 +560,12 @@ entry:
   br i1 %same, label %done, label %upd
 upd:
   store i32 %dm, ptr @g_app_dark, align 4
-  call void @theme_set_menu_dark_mode(i32 %dm)
+  call void @lml_theme_set_menu_dark(i32 %dm)
   %ic_dark = load ptr, ptr @g_icon_tray_dark, align 8
   %ic_light = load ptr, ptr @g_icon_tray_light, align 8
   %ic = select i1 %norm, ptr %ic_dark, ptr %ic_light
-  call void @tray_set_icon(ptr %ic)
-  %acc = call i32 @theme_accent_rgb(i32 %dm)
+  %ri = call i32 @lml_tray_set_icon(ptr @g_tray, ptr %ic)
+  %acc = call i32 @lml_theme_accent_rgb(i32 %dm)
   call void @popup_set_dark_mode(i32 %dm, i32 %acc)
   br label %done
 done:
@@ -685,7 +587,7 @@ succ:
   call void @app_finish_theme_change()
   ret void
 fail:
-  %cur = call i32 @theme_is_dark()
+  %cur = call i32 @lml_theme_system_dark()
   call void @app_apply_windows_theme(i32 %cur)
   call void @app_finish_theme_change()
   call void @app_set_status(ptr @w_st_theme_fail)
@@ -711,10 +613,10 @@ hide_it:
   ret void
 
 open_it:
-  %cur_dark = call i32 @theme_is_dark()
+  %cur_dark = call i32 @lml_theme_system_dark()
   call void @app_apply_windows_theme(i32 %cur_dark)
   %dm = load i32, ptr @g_app_dark, align 4
-  %acc = call i32 @theme_accent_rgb(i32 %dm)
+  %acc = call i32 @lml_theme_accent_rgb(i32 %dm)
   %sy = load i32, ptr @g_app_sync, align 4
   %rf = load i32, ptr @g_app_refreshing, align 4
   %tc = load i32, ptr @g_app_theme_ch, align 4
@@ -1007,7 +909,7 @@ ev_applied:
   br label %free_ev
 
 free_ev:
-  call void @mmb_free(ptr %ev)
+  call void @lml_free(ptr %ev)
   br label %loop
 
 chk_disc:
@@ -1110,6 +1012,7 @@ entry:
   %lg_sz = alloca i32, align 4
   %wc = alloca [72 x i8], align 8
   %msg = alloca [48 x i8], align 8
+  %init_tip = alloca [128 x i16], align 2
 
   ; 1. Check if spawned as --mmb-theme-helper subprocess
   %helper = call i32 @theme_run_helper_if_requested()
@@ -1136,14 +1039,14 @@ inst_fail:
   unreachable
 
 init_app:
-  call void @desktop_enable_dpi()
+  call void @lml_enable_per_monitor_dpi()
   call void @InitializeCriticalSection(ptr @g_wake_cs)
   store i32 1, ptr @g_wake_ready, align 4
 
   ; 3. Load embedded icons from .rsrc (1=app, 2=tray-light, 3=tray-dark)
   store i32 16, ptr %sm_sz, align 4
   store i32 32, ptr %lg_sz, align 4
-  call void @desktop_icon_sizes(ptr %sm_sz, ptr %lg_sz)
+  call void @lml_icon_sizes(ptr %sm_sz, ptr %lg_sz)
   %ssz = load i32, ptr %sm_sz, align 4
   %lsz = load i32, ptr %lg_sz, align 4
   %hinst = call ptr @GetModuleHandleW(ptr null)
@@ -1159,13 +1062,12 @@ init_app:
   call void @popup_set_icons(ptr %ic_lg, ptr %ic_sm)
 
   ; 4. Read initial Windows theme & configure dark/light menus
-  %init_dark = call i32 @theme_is_dark()
+  %init_dark = call i32 @lml_theme_system_dark()
   store i32 %init_dark, ptr @g_app_dark, align 4
-  call void @theme_set_menu_dark_mode(i32 %init_dark)
+  call void @lml_theme_set_menu_dark(i32 %init_dark)
   %is_dark = icmp ne i32 %init_dark, 0
   %init_ic = select i1 %is_dark, ptr %ic_td, ptr %ic_tl
-  store ptr %init_ic, ptr @g_tray_cur_icon, align 8
-  call void @state_format_tooltip(ptr @g_tray_tooltip)
+  call void @state_format_tooltip(ptr %init_tip)
 
   ; 5. Register & create hidden MmbTrayWindow
   %zw = call ptr @memset(ptr %wc, i32 0, i64 72)
@@ -1183,16 +1085,10 @@ init_app:
 
 setup_tb:
   store ptr %thwnd, ptr @g_tray_hwnd, align 8
-  %tb = call i32 @RegisterWindowMessageW(ptr @w_taskbar_created)
+  call void @lml_tray_init(ptr @g_tray, ptr %thwnd, i32 1, i32 32769)
+  %tb = call i32 @lml_tray_register_taskbar_msg(ptr %thwnd)
   store i32 %tb, ptr @g_taskbar_msg, align 4
-  %has_tb = icmp ne i32 %tb, 0
-  br i1 %has_tb, label %allow_tb, label %add_icon
-allow_tb:
-  %flt = call i32 @ChangeWindowMessageFilterEx(ptr %thwnd, i32 %tb, i32 1, ptr null)
-  br label %add_icon
-
-add_icon:
-  %added = call i32 @tray_add_icon(ptr %thwnd, ptr %init_ic, ptr @g_tray_tooltip)
+  %added = call i32 @lml_tray_add(ptr @g_tray, ptr %init_ic, ptr %init_tip)
   %a_ok = icmp ne i32 %added, 0
   br i1 %a_ok, label %start_bg, label %start_err
 
@@ -1220,14 +1116,7 @@ disp:
 shutdown:
   call void @popup_destroy_now()
   call void @monitor_worker_stop()
-  %was_sh = load i32, ptr @g_tray_shown, align 4
-  %sh_ok = icmp ne i32 %was_sh, 0
-  br i1 %sh_ok, label %del_tray, label %dest_tray
-del_tray:
-  call void @tray_init_nid(ptr %thwnd)
-  %dn = call i32 @Shell_NotifyIconW(i32 2, ptr @g_nid_buf) ; NIM_DELETE = 2
-  br label %dest_tray
-dest_tray:
+  %rm = call i32 @lml_tray_remove(ptr @g_tray)
   store ptr null, ptr @g_tray_hwnd, align 8
   %dw = call i32 @DestroyWindow(ptr %thwnd)
   %d1 = call i32 @DestroyIcon(ptr %ic_lg)

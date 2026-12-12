@@ -1,9 +1,6 @@
 ; 04_monitors.ll -- Monitor discovery & brightness control (QueryDisplayConfig,
 ; pure COM WMI, DDC/CI via dxva2.dll) and background monitor worker thread.
 
-target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-target triple = "x86_64-pc-windows-msvc"
-
 ; ============================================================================
 ; Shared types (must match 01_runtime.ll / 02_state_layout.ll)
 ; ============================================================================
@@ -125,21 +122,21 @@ target triple = "x86_64-pc-windows-msvc"
 ; External declarations (01_runtime.ll & Win32 / COM / DXVA2)
 ; ============================================================================
 
-declare ptr @mmb_alloc_zero(i64)
-declare void @mmb_free(ptr)
+declare ptr @lml_alloc_zero(i64)
+declare void @lml_free(ptr)
 declare ptr @memset(ptr, i32, i64)
 declare ptr @memcpy(ptr, ptr, i64)
-declare i32 @mmb_iclamp(i32, i32, i32)
-declare i32 @wstr_len(ptr)
-declare i32 @wstr_eq(ptr, ptr)
-declare i32 @wstr_eq_icase(ptr, ptr)
-declare i16 @wch_upper_ascii(i16)
-declare i32 @wstr_copy(ptr, i32, ptr)
-declare i32 @wstr_append(ptr, i32, ptr)
-declare i32 @wstr_append_ch(ptr, i32, i16)
+declare i32 @lml_iclamp(i32, i32, i32)
+declare i32 @lml_wstr_len(ptr)
+declare i32 @lml_wstr_eq(ptr, ptr)
+declare i32 @lml_wstr_eq_icase(ptr, ptr)
+declare i16 @lml_wch_upper_ascii(i16)
+declare i32 @lml_wstr_copy(ptr, i32, ptr)
+declare i32 @lml_wstr_append(ptr, i32, ptr)
+declare i32 @lml_wstr_append_ch(ptr, i32, i16)
 declare i32 @wstr_append_u32(ptr, i32, i32)
 declare void @wstr_normalize_pnp(ptr)
-declare void @wstr_trim(ptr)
+declare void @lml_wstr_trim_inplace(ptr)
 
 ; Defined in 07_tray_main.ll (stubbed in test_runner.ll)
 declare void @app_post_wake(i32, i32, i32, i32)
@@ -301,13 +298,13 @@ div_calc:
   %den = shl i64 %range, 1
   %q = udiv i64 %num, %den
   %q32 = trunc i64 %q to i32
-  %res = call i32 @mmb_iclamp(i32 %q32, i32 0, i32 100)
+  %res = call i32 @lml_iclamp(i32 %q32, i32 0, i32 100)
   ret i32 %res
 }
 
 define dso_local i32 @mon_percent_to_raw(i32 %percent, i32 %min, i32 %max) minsize optsize {
 entry:
-  %p = call i32 @mmb_iclamp(i32 %percent, i32 0, i32 100)
+  %p = call i32 @lml_iclamp(i32 %percent, i32 0, i32 100)
   %gt = icmp ugt i32 %max, %min
   %range32 = sub i32 %max, %min
   %r32 = select i1 %gt, i32 %range32, i32 0
@@ -323,8 +320,8 @@ entry:
 
 define internal void @mon_normalize_gdi(ptr %dst, i32 %cap, ptr %src) minsize optsize {
 entry:
-  %n = call i32 @wstr_copy(ptr %dst, i32 %cap, ptr %src)
-  call void @wstr_trim(ptr %dst)
+  %n = call i32 @lml_wstr_copy(ptr %dst, i32 %cap, ptr %src)
+  call void @lml_wstr_trim_inplace(ptr %dst)
   br label %loop
 loop:
   %i = phi i64 [ 0, %entry ], [ %next, %up ]
@@ -333,7 +330,7 @@ loop:
   %end = icmp eq i16 %c, 0
   br i1 %end, label %done, label %up
 up:
-  %u = call i16 @wch_upper_ascii(i16 %c)
+  %u = call i16 @lml_wch_upper_ascii(i16 %c)
   store i16 %u, ptr %p, align 2
   %next = add i64 %i, 1
   br label %loop
@@ -346,7 +343,7 @@ define dso_local i32 @mon_pnp_from_device_path(ptr %path, ptr %out_pnp, i32 %cap
 entry:
   %hw = alloca [64 x i16], align 2
   %inst = alloca [96 x i16], align 2
-  %len = call i32 @wstr_len(ptr %path)
+  %len = call i32 @lml_wstr_len(ptr %path)
   %too_short = icmp slt i32 %len, 10
   br i1 %too_short, label %fail, label %scan
 scan:
@@ -362,7 +359,7 @@ cmp_loop:
   %pc = getelementptr i16, ptr %path, i64 %ik64
   %mc = getelementptr [9 x i16], ptr @w_display_hash, i64 0, i64 %k64
   %c0 = load i16, ptr %pc, align 2
-  %cu = call i16 @wch_upper_ascii(i16 %c0)
+  %cu = call i16 @lml_wch_upper_ascii(i16 %c0)
   %m = load i16, ptr %mc, align 2
   %eq = icmp eq i16 %cu, %m
   br i1 %eq, label %cmp_ok, label %scan_next
@@ -439,20 +436,20 @@ inst_done:
   %jend64 = zext i32 %jidx to i64
   %jnp = getelementptr [96 x i16], ptr %inst, i64 0, i64 %jend64
   store i16 0, ptr %jnp, align 2
-  call void @wstr_trim(ptr %hw)
-  call void @wstr_trim(ptr %inst)
-  %hlen = call i32 @wstr_len(ptr %hw)
-  %jlen = call i32 @wstr_len(ptr %inst)
+  call void @lml_wstr_trim_inplace(ptr %hw)
+  call void @lml_wstr_trim_inplace(ptr %inst)
+  %hlen = call i32 @lml_wstr_len(ptr %hw)
+  %jlen = call i32 @lml_wstr_len(ptr %inst)
   %h_ok = icmp sgt i32 %hlen, 0
   %j_ok = icmp sgt i32 %jlen, 0
   %both = and i1 %h_ok, %j_ok
   br i1 %both, label %build, label %fail
 
 build:
-  %c1 = call i32 @wstr_copy(ptr %out_pnp, i32 %cap, ptr @w_display_bs)
-  %c2 = call i32 @wstr_append(ptr %out_pnp, i32 %cap, ptr %hw)
-  %c3 = call i32 @wstr_append_ch(ptr %out_pnp, i32 %cap, i16 92) ; '\'
-  %c4 = call i32 @wstr_append(ptr %out_pnp, i32 %cap, ptr %inst)
+  %c1 = call i32 @lml_wstr_copy(ptr %out_pnp, i32 %cap, ptr @w_display_bs)
+  %c2 = call i32 @lml_wstr_append(ptr %out_pnp, i32 %cap, ptr %hw)
+  %c3 = call i32 @lml_wstr_append_ch(ptr %out_pnp, i32 %cap, i16 92) ; '\'
+  %c4 = call i32 @lml_wstr_append(ptr %out_pnp, i32 %cap, ptr %inst)
   call void @wstr_normalize_pnp(ptr %out_pnp)
   ret i32 1
 
@@ -463,7 +460,7 @@ fail:
 ; Strips trailing "_<digits>" from WMI InstanceName and normalizes PnP ID.
 define dso_local i32 @mon_wmi_instance_to_pnp(ptr %inst, ptr %out_pnp, i32 %cap) minsize optsize {
 entry:
-  %len = call i32 @wstr_copy(ptr %out_pnp, i32 %cap, ptr %inst)
+  %len = call i32 @lml_wstr_copy(ptr %out_pnp, i32 %cap, ptr %inst)
   %empty = icmp sle i32 %len, 0
   br i1 %empty, label %fail, label %find_us
 find_us:
@@ -505,7 +502,7 @@ strip_us:
   br label %norm
 
 norm:
-  %nlen = call i32 @wstr_len(ptr %out_pnp)
+  %nlen = call i32 @lml_wstr_len(ptr %out_pnp)
   %ok = icmp sgt i32 %nlen, 0
   br i1 %ok, label %do_norm, label %fail
 do_norm:
@@ -530,8 +527,8 @@ dedup:
   %i64 = zext i32 %i to i64
   %gp = getelementptr %struct.ActivePaths, ptr %ap, i64 0, i32 2, i64 %i64, i32 0, i64 0
   %pp = getelementptr %struct.ActivePaths, ptr %ap, i64 0, i32 2, i64 %i64, i32 1, i64 0
-  %g_eq = call i32 @wstr_eq(ptr %gp, ptr %gdi_norm)
-  %p_eq = call i32 @wstr_eq(ptr %pp, ptr %pnp_norm)
+  %g_eq = call i32 @lml_wstr_eq(ptr %gp, ptr %gdi_norm)
+  %p_eq = call i32 @lml_wstr_eq(ptr %pp, ptr %pnp_norm)
   %both = and i32 %g_eq, %p_eq
   %dup = icmp ne i32 %both, 0
   br i1 %dup, label %done, label %dedup_next
@@ -546,8 +543,8 @@ store_it:
   %c64 = zext i32 %cnt to i64
   %dgp = getelementptr %struct.ActivePaths, ptr %ap, i64 0, i32 2, i64 %c64, i32 0, i64 0
   %dpp = getelementptr %struct.ActivePaths, ptr %ap, i64 0, i32 2, i64 %c64, i32 1, i64 0
-  %n1 = call i32 @wstr_copy(ptr %dgp, i32 48, ptr %gdi_norm)
-  %n2 = call i32 @wstr_copy(ptr %dpp, i32 160, ptr %pnp_norm)
+  %n1 = call i32 @lml_wstr_copy(ptr %dgp, i32 48, ptr %gdi_norm)
+  %n2 = call i32 @lml_wstr_copy(ptr %dpp, i32 160, ptr %pnp_norm)
   %cnt1 = add i32 %cnt, 1
   store i32 %cnt1, ptr %cntp, align 4
   br label %done
@@ -587,15 +584,15 @@ alloc_bufs:
   %mbytes0 = mul i64 %mc64, 64
   %palloc = call i64 @mmb_max_i64(i64 %pbytes0, i64 72)
   %malloc = call i64 @mmb_max_i64(i64 %mbytes0, i64 64)
-  %paths = call ptr @mmb_alloc_zero(i64 %palloc)
-  %modes = call ptr @mmb_alloc_zero(i64 %malloc)
+  %paths = call ptr @lml_alloc_zero(i64 %palloc)
+  %modes = call ptr @lml_alloc_zero(i64 %malloc)
   %st2 = call i32 @QueryDisplayConfig(i32 2, ptr %path_cnt, ptr %paths, ptr %mode_cnt, ptr %modes, ptr null)
-  call void @mmb_free(ptr %modes)
+  call void @lml_free(ptr %modes)
   %insuf = icmp eq i32 %st2, 122 ; ERROR_INSUFFICIENT_BUFFER
   br i1 %insuf, label %retry_free, label %check_st2
 
 retry_free:
-  call void @mmb_free(ptr %paths)
+  call void @lml_free(ptr %paths)
   br label %retry_next
 
 retry_next:
@@ -608,7 +605,7 @@ check_st2:
   br i1 %ok2, label %parse_init, label %fail_free_paths
 
 fail_free_paths:
-  call void @mmb_free(ptr %paths)
+  call void @lml_free(ptr %paths)
   br label %fail
 
 parse_init:
@@ -644,7 +641,7 @@ parse_loop:
 
 query_target:
   %gdi_raw = getelementptr i8, ptr %src_info, i64 20
-  %glen = call i32 @wstr_len(ptr %gdi_raw)
+  %glen = call i32 @lml_wstr_len(ptr %gdi_raw)
   %gok = icmp sgt i32 %glen, 0
   br i1 %gok, label %do_target, label %mark_incomplete
 
@@ -690,7 +687,7 @@ parse_next:
   br i1 %more, label %parse_loop, label %parse_done
 
 parse_done:
-  call void @mmb_free(ptr %paths)
+  call void @lml_free(ptr %paths)
   ret i32 1
 
 fail:
@@ -713,7 +710,7 @@ loop:
   %i = phi i32 [ 0, %entry ], [ %i1, %next ]
   %i64 = zext i32 %i to i64
   %pp = getelementptr %struct.ActivePaths, ptr %ap, i64 0, i32 2, i64 %i64, i32 1, i64 0
-  %eq = call i32 @wstr_eq(ptr %pp, ptr %pnp)
+  %eq = call i32 @lml_wstr_eq(ptr %pp, ptr %pnp)
   %hit = icmp ne i32 %eq, 0
   br i1 %hit, label %yes, label %next
 next:
@@ -734,7 +731,7 @@ loop:
   %i = phi i32 [ 0, %entry ], [ %i1, %next ]
   %i64 = zext i32 %i to i64
   %pp = getelementptr %struct.HwMonitor, ptr %wmi_mons, i64 %i64, i32 2, i64 0
-  %eq = call i32 @wstr_eq(ptr %pp, ptr %pnp)
+  %eq = call i32 @lml_wstr_eq(ptr %pp, ptr %pnp)
   %hit = icmp ne i32 %eq, 0
   br i1 %hit, label %yes, label %next
 next:
@@ -758,7 +755,7 @@ loop:
   %seen = phi i32 [ 0, %entry ], [ %seen_next, %next ]
   %i64 = zext i32 %i to i64
   %gp = getelementptr %struct.ActivePaths, ptr %ap, i64 0, i32 2, i64 %i64, i32 0, i64 0
-  %eq = call i32 @wstr_eq(ptr %gp, ptr %gdi_norm)
+  %eq = call i32 @lml_wstr_eq(ptr %gp, ptr %gdi_norm)
   %match = icmp ne i32 %eq, 0
   br i1 %match, label %check_wmi, label %next
 check_wmi:
@@ -792,18 +789,18 @@ loop:
   %found = phi i32 [ 0, %entry ], [ %found_next, %next ]
   %i64 = zext i32 %i to i64
   %gp = getelementptr %struct.ActivePaths, ptr %ap, i64 0, i32 2, i64 %i64, i32 0, i64 0
-  %eq = call i32 @wstr_eq(ptr %gp, ptr %gdi_norm)
+  %eq = call i32 @lml_wstr_eq(ptr %gp, ptr %gdi_norm)
   %match = icmp ne i32 %eq, 0
   br i1 %match, label %append_pnp, label %next
 append_pnp:
   %has_prev = icmp sgt i32 %found, 0
   br i1 %has_prev, label %add_sep, label %add_val
 add_sep:
-  %s1 = call i32 @wstr_append_ch(ptr %out_joined, i32 %cap, i16 124) ; '|'
+  %s1 = call i32 @lml_wstr_append_ch(ptr %out_joined, i32 %cap, i16 124) ; '|'
   br label %add_val
 add_val:
   %pp = getelementptr %struct.ActivePaths, ptr %ap, i64 0, i32 2, i64 %i64, i32 1, i64 0
-  %s2 = call i32 @wstr_append(ptr %out_joined, i32 %cap, ptr %pp)
+  %s2 = call i32 @lml_wstr_append(ptr %out_joined, i32 %cap, ptr %pp)
   %found1 = add i32 %found, 1
   br label %next
 next:
@@ -844,7 +841,7 @@ read:
   %is_null = icmp eq ptr %bstr, null
   br i1 %is_null, label %fail, label %copy
 copy:
-  %n = call i32 @wstr_copy(ptr %dst, i32 %cap, ptr %bstr)
+  %n = call i32 @lml_wstr_copy(ptr %dst, i32 %cap, ptr %bstr)
   ret i32 1
 fail:
   store i16 0, ptr %dst, align 2
@@ -992,8 +989,8 @@ unlock:
   %ep = getelementptr i16, ptr %dst, i64 %e64
   store i16 0, ptr %ep, align 2
   %hr4 = call i32 @SafeArrayUnaccessData(ptr %psa)
-  call void @wstr_trim(ptr %dst)
-  %flen = call i32 @wstr_len(ptr %dst)
+  call void @lml_wstr_trim_inplace(ptr %dst)
+  %flen = call i32 @lml_wstr_len(ptr %dst)
   %non_empty = icmp sgt i32 %flen, 0
   %res = zext i1 %non_empty to i32
   ret i32 %res
@@ -1089,7 +1086,7 @@ loop:
   %i = phi i32 [ 0, %entry ], [ %i1, %next ]
   %i64 = zext i32 %i to i64
   %kp = getelementptr %struct.WmiStrPair, ptr %arr, i64 %i64, i32 0, i64 0
-  %eq = call i32 @wstr_eq_icase(ptr %kp, ptr %key)
+  %eq = call i32 @lml_wstr_eq_icase(ptr %kp, ptr %key)
   %hit = icmp ne i32 %eq, 0
   br i1 %hit, label %found, label %next
 found:
@@ -1120,7 +1117,7 @@ entry:
   br i1 %has_c, label %check_loaded, label %alloc_cache
 alloc_cache:
   %sz_c = ptrtoint ptr getelementptr (%struct.PnpNameCache, ptr null, i64 1) to i64
-  %c_new = call ptr @mmb_alloc_zero(i64 %sz_c)
+  %c_new = call ptr @lml_alloc_zero(i64 %sz_c)
   store ptr %c_new, ptr %cache_slot, align 8
   %alloc_ok = icmp ne ptr %c_new, null
   br i1 %alloc_ok, label %connect, label %ret_null
@@ -1166,8 +1163,8 @@ read_row:
   br i1 %ok_r, label %add_row, label %loop
 add_row:
   call void @wstr_normalize_pnp(ptr %pnp)
-  call void @wstr_trim(ptr %name)
-  %nlen = call i32 @wstr_len(ptr %name)
+  call void @lml_wstr_trim_inplace(ptr %name)
+  %nlen = call i32 @lml_wstr_len(ptr %name)
   %cnt = load i32, ptr %cnt_p, align 4
   %ok_n = icmp sgt i32 %nlen, 0
   %ok_c = icmp slt i32 %cnt, 32
@@ -1177,8 +1174,8 @@ store_row:
   %c64 = zext i32 %cnt to i64
   %kp = getelementptr %struct.PnpNameCache, ptr %cache, i64 0, i32 2, i64 %c64, i32 0, i64 0
   %vp = getelementptr %struct.PnpNameCache, ptr %cache, i64 0, i32 2, i64 %c64, i32 1, i64 0
-  %c1 = call i32 @wstr_copy(ptr %kp, i32 160, ptr %pnp)
-  %c2 = call i32 @wstr_copy(ptr %vp, i32 256, ptr %name)
+  %c1 = call i32 @lml_wstr_copy(ptr %kp, i32 160, ptr %pnp)
+  %c2 = call i32 @lml_wstr_copy(ptr %vp, i32 256, ptr %name)
   %cnt1 = add i32 %cnt, 1
   store i32 %cnt1, ptr %cnt_p, align 4
   br label %loop
@@ -1218,7 +1215,7 @@ do_conn:
 
 alloc_scratch:
   %sz_sc = ptrtoint ptr getelementptr (%struct.WmiScratch, ptr null, i64 1) to i64
-  %sc = call ptr @mmb_alloc_zero(i64 %sz_sc)
+  %sc = call ptr @lml_alloc_zero(i64 %sz_sc)
   br label %query_b
 
 query_b:
@@ -1244,7 +1241,7 @@ do_retry:
   %okc2 = icmp sge i32 %hrc2, 0
   br i1 %okc2, label %query_b, label %free_and_fail
 free_and_fail:
-  call void @mmb_free(ptr %sc)
+  call void @lml_free(ptr %sc)
   ret i32 0
 
 loop_b:
@@ -1280,7 +1277,7 @@ read_b_data:
   br i1 %good_b, label %save_b, label %rel_ob
 save_b:
   %bv0 = load i32, ptr %br_val, align 4
-  %bv = call i32 @mmb_iclamp(i32 %bv0, i32 0, i32 100)
+  %bv = call i32 @lml_iclamp(i32 %bv0, i32 0, i32 100)
   store i32 %bv, ptr %br_dst, align 4
   %bcnt1 = add i32 %bcnt, 1
   store i32 %bcnt1, ptr %bcntp, align 4
@@ -1452,10 +1449,10 @@ fill_mon:
   %dst_kd = getelementptr %struct.HwMonitor, ptr %out_mons, i64 %o64, i32 8
 
   ; id = "wmi:" + normalize_pnp(InstanceName)
-  %ni1 = call i32 @wstr_copy(ptr %norm_inst, i32 160, ptr %b_inst)
+  %ni1 = call i32 @lml_wstr_copy(ptr %norm_inst, i32 160, ptr %b_inst)
   call void @wstr_normalize_pnp(ptr %norm_inst)
-  %id1 = call i32 @wstr_copy(ptr %dst_id, i32 160, ptr @w_wmi_pref)
-  %id2 = call i32 @wstr_append(ptr %dst_id, i32 160, ptr %norm_inst)
+  %id1 = call i32 @lml_wstr_copy(ptr %dst_id, i32 160, ptr @w_wmi_pref)
+  %id2 = call i32 @lml_wstr_append(ptr %dst_id, i32 160, ptr %norm_inst)
 
   ; name: WmiMonitorID -> Win32_PnPEntity cache -> "Integrated Monitor"
   %fn_ptr = call ptr @wmi_pair_find(ptr %n_arr, i32 %n_cnt, ptr %b_inst)
@@ -1463,7 +1460,7 @@ fill_mon:
   br i1 %has_fn, label %use_fn, label %try_pnp_name
 
 use_fn:
-  %cn1 = call i32 @wstr_copy(ptr %dst_nm, i32 128, ptr %fn_ptr)
+  %cn1 = call i32 @lml_wstr_copy(ptr %dst_nm, i32 128, ptr %fn_ptr)
   br label %finish_mon
 
 try_pnp_name:
@@ -1479,16 +1476,16 @@ lookup_pnp_name:
   br i1 %has_pn, label %use_pn, label %use_default_name
 
 use_pn:
-  %cn2 = call i32 @wstr_copy(ptr %dst_nm, i32 128, ptr %pn_ptr)
+  %cn2 = call i32 @lml_wstr_copy(ptr %dst_nm, i32 128, ptr %pn_ptr)
   br label %finish_mon
 
 use_default_name:
-  %cn3 = call i32 @wstr_copy(ptr %dst_nm, i32 128, ptr @w_integ_mon)
+  %cn3 = call i32 @lml_wstr_copy(ptr %dst_nm, i32 128, ptr @w_integ_mon)
   br label %finish_mon
 
 finish_mon:
-  %cp1 = call i32 @wstr_copy(ptr %dst_pnp, i32 160, ptr %pnp_buf)
-  %cw1 = call i32 @wstr_copy(ptr %dst_wp, i32 256, ptr %mpath)
+  %cp1 = call i32 @lml_wstr_copy(ptr %dst_pnp, i32 160, ptr %pnp_buf)
+  %cw1 = call i32 @lml_wstr_copy(ptr %dst_wp, i32 256, ptr %mpath)
   store ptr null, ptr %dst_hp, align 8
   store i32 0, ptr %dst_min, align 4
   store i32 100, ptr %dst_max, align 4
@@ -1510,10 +1507,10 @@ bnext:
   br i1 %more_b, label %bloop, label %ok_empty
 
 ok_empty:
-  call void @mmb_free(ptr %sc)
+  call void @lml_free(ptr %sc)
   ret i32 1
 fail_free:
-  call void @mmb_free(ptr %sc)
+  call void @lml_free(ptr %sc)
   br label %fail_ret
 fail_ret:
   ret i32 0
@@ -1810,22 +1807,22 @@ build_hw:
 
   ; Resolve monitor name: description -> gdi_raw -> "UNKNOWN-DISPLAY"
   %desc_p = getelementptr %struct.DdcProbe, ptr %probe, i64 0, i32 5, i64 0
-  %dlen = call i32 @wstr_len(ptr %desc_p)
+  %dlen = call i32 @lml_wstr_len(ptr %desc_p)
   %has_desc = icmp sgt i32 %dlen, 0
   br i1 %has_desc, label %nm_desc, label %nm_check_gdi
 nm_desc:
-  %c1 = call i32 @wstr_copy(ptr %dst_nm, i32 128, ptr %desc_p)
+  %c1 = call i32 @lml_wstr_copy(ptr %dst_nm, i32 128, ptr %desc_p)
   br label %nm_done
 nm_check_gdi:
   %graw_p = getelementptr %struct.DdcProbe, ptr %probe, i64 0, i32 1, i64 0
-  %glen = call i32 @wstr_len(ptr %graw_p)
+  %glen = call i32 @lml_wstr_len(ptr %graw_p)
   %has_gdi = icmp sgt i32 %glen, 0
   br i1 %has_gdi, label %nm_gdi, label %nm_unk
 nm_gdi:
-  %c2 = call i32 @wstr_copy(ptr %dst_nm, i32 128, ptr %graw_p)
+  %c2 = call i32 @lml_wstr_copy(ptr %dst_nm, i32 128, ptr %graw_p)
   br label %nm_done
 nm_unk:
-  %c3 = call i32 @wstr_copy(ptr %dst_nm, i32 128, ptr @w_unknown_disp)
+  %c3 = call i32 @lml_wstr_copy(ptr %dst_nm, i32 128, ptr @w_unknown_disp)
   br label %nm_done
 
 nm_done:
@@ -1847,9 +1844,9 @@ nm_done:
   br i1 %is_one, label %id_single, label %id_multi_or_zero
 
 id_single:
-  %i1 = call i32 @wstr_copy(ptr %dst_id, i32 160, ptr @w_ddc_pref)
-  %i2 = call i32 @wstr_append(ptr %dst_id, i32 160, ptr %pnp_join)
-  %i3 = call i32 @wstr_append_ch(ptr %dst_id, i32 160, i16 58) ; ':'
+  %i1 = call i32 @lml_wstr_copy(ptr %dst_id, i32 160, ptr @w_ddc_pref)
+  %i2 = call i32 @lml_wstr_append(ptr %dst_id, i32 160, ptr %pnp_join)
+  %i3 = call i32 @lml_wstr_append_ch(ptr %dst_id, i32 160, i16 58) ; ':'
   %i4 = call i32 @wstr_append_u32(ptr %dst_id, i32 160, i32 %pidx)
   br label %id_done
 
@@ -1858,26 +1855,26 @@ id_multi_or_zero:
   br i1 %is_multi, label %id_clone, label %id_no_pnp
 
 id_clone:
-  %k1 = call i32 @wstr_copy(ptr %dst_id, i32 160, ptr @w_ddc_clone_pref)
-  %k2 = call i32 @wstr_append(ptr %dst_id, i32 160, ptr %pnp_join)
-  %k3 = call i32 @wstr_append_ch(ptr %dst_id, i32 160, i16 58)
+  %k1 = call i32 @lml_wstr_copy(ptr %dst_id, i32 160, ptr @w_ddc_clone_pref)
+  %k2 = call i32 @lml_wstr_append(ptr %dst_id, i32 160, ptr %pnp_join)
+  %k3 = call i32 @lml_wstr_append_ch(ptr %dst_id, i32 160, i16 58)
   %k4 = call i32 @wstr_append_u32(ptr %dst_id, i32 160, i32 %pidx)
-  %k5 = call i32 @wstr_append_ch(ptr %dst_id, i32 160, i16 58)
-  %k6 = call i32 @wstr_append(ptr %dst_id, i32 160, ptr %upper_name)
+  %k5 = call i32 @lml_wstr_append_ch(ptr %dst_id, i32 160, i16 58)
+  %k6 = call i32 @lml_wstr_append(ptr %dst_id, i32 160, ptr %upper_name)
   br label %id_done
 
 id_no_pnp:
-  %gn_len = call i32 @wstr_len(ptr %gnorm_p)
+  %gn_len = call i32 @lml_wstr_len(ptr %gnorm_p)
   %has_gn = icmp sgt i32 %gn_len, 0
   br i1 %has_gn, label %id_gdi, label %id_hmon
 
 id_gdi:
-  %g1 = call i32 @wstr_copy(ptr %dst_id, i32 160, ptr @w_ddc_gdi_pref)
-  %g2 = call i32 @wstr_append(ptr %dst_id, i32 160, ptr %gnorm_p)
-  %g3 = call i32 @wstr_append_ch(ptr %dst_id, i32 160, i16 58)
+  %g1 = call i32 @lml_wstr_copy(ptr %dst_id, i32 160, ptr @w_ddc_gdi_pref)
+  %g2 = call i32 @lml_wstr_append(ptr %dst_id, i32 160, ptr %gnorm_p)
+  %g3 = call i32 @lml_wstr_append_ch(ptr %dst_id, i32 160, i16 58)
   %g4 = call i32 @wstr_append_u32(ptr %dst_id, i32 160, i32 %pidx)
-  %g5 = call i32 @wstr_append_ch(ptr %dst_id, i32 160, i16 58)
-  %g6 = call i32 @wstr_append(ptr %dst_id, i32 160, ptr %upper_name)
+  %g5 = call i32 @lml_wstr_append_ch(ptr %dst_id, i32 160, i16 58)
+  %g6 = call i32 @lml_wstr_append(ptr %dst_id, i32 160, ptr %upper_name)
   br label %id_done
 
 id_hmon:
@@ -1885,16 +1882,16 @@ id_hmon:
   %hm = load ptr, ptr %hmp, align 8
   %hm64 = ptrtoint ptr %hm to i64
   %hm32 = trunc i64 %hm64 to i32
-  %h1 = call i32 @wstr_copy(ptr %dst_id, i32 160, ptr @w_ddc_hmon_pref)
+  %h1 = call i32 @lml_wstr_copy(ptr %dst_id, i32 160, ptr @w_ddc_hmon_pref)
   %h2 = call i32 @wstr_append_u32(ptr %dst_id, i32 160, i32 %hm32)
-  %h3 = call i32 @wstr_append_ch(ptr %dst_id, i32 160, i16 58)
+  %h3 = call i32 @lml_wstr_append_ch(ptr %dst_id, i32 160, i16 58)
   %h4 = call i32 @wstr_append_u32(ptr %dst_id, i32 160, i32 %pidx)
-  %h5 = call i32 @wstr_append_ch(ptr %dst_id, i32 160, i16 58)
-  %h6 = call i32 @wstr_append(ptr %dst_id, i32 160, ptr %upper_name)
+  %h5 = call i32 @lml_wstr_append_ch(ptr %dst_id, i32 160, i16 58)
+  %h6 = call i32 @lml_wstr_append(ptr %dst_id, i32 160, ptr %upper_name)
   br label %id_done
 
 id_done:
-  %cp_p = call i32 @wstr_copy(ptr %dst_pnp, i32 160, ptr %pnp_join)
+  %cp_p = call i32 @lml_wstr_copy(ptr %dst_pnp, i32 160, ptr %pnp_join)
   store i16 0, ptr %dst_wp, align 2
   store ptr %h_phys, ptr %dst_hp, align 8
   store i32 %mn, ptr %dst_min, align 4
@@ -1930,7 +1927,7 @@ collect_init:
 
 alloc_probes:
   %sz_probes = ptrtoint ptr getelementptr ([16 x %struct.DdcProbe], ptr null, i64 1) to i64
-  %probes = call ptr @mmb_alloc_zero(i64 %sz_probes)
+  %probes = call ptr @lml_alloc_zero(i64 %sz_probes)
   br label %hloop
 
 hloop:
@@ -1978,13 +1975,13 @@ check_nphys:
 get_phys:
   %np64 = zext i32 %np0 to i64
   %pbytes = mul i64 %np64, 264
-  %pm_arr = call ptr @mmb_alloc_zero(i64 %pbytes)
+  %pm_arr = call ptr @lml_alloc_zero(i64 %pbytes)
   %gp_ok = call i32 @GetPhysicalMonitorsFromHMONITOR(ptr %hm, i32 %np0, ptr %pm_arr)
   %gp_good = icmp ne i32 %gp_ok, 0
   br i1 %gp_good, label %ploop, label %gp_fail
 
 gp_fail:
-  call void @mmb_free(ptr %pm_arr)
+  call void @lml_free(ptr %pm_arr)
   br label %warn_h
 
 ploop:
@@ -2017,16 +2014,16 @@ fill_probe:
   store ptr %hm, ptr %pr_hm, align 8
   br i1 %has_mi, label %cp_graw, label %clr_graw
 cp_graw:
-  %cg1 = call i32 @wstr_copy(ptr %pr_gr, i32 48, ptr %szdev)
+  %cg1 = call i32 @lml_wstr_copy(ptr %pr_gr, i32 48, ptr %szdev)
   br label %cp_rest
 clr_graw:
   store i16 0, ptr %pr_gr, align 2
   br label %cp_rest
 cp_rest:
-  %cg2 = call i32 @wstr_copy(ptr %pr_gn, i32 48, ptr %gdi_norm)
+  %cg2 = call i32 @lml_wstr_copy(ptr %pr_gn, i32 48, ptr %gdi_norm)
   store i32 %pj, ptr %pr_ix, align 4
   store ptr %hphys, ptr %pr_hp, align 8
-  %cg3 = call i32 @wstr_copy(ptr %pr_ds, i32 128, ptr %pdesc)
+  %cg3 = call i32 @lml_wstr_copy(ptr %pr_ds, i32 128, ptr %pdesc)
   store ptr %ap, ptr %pr_ap, align 8
   %cur_pc1 = add i32 %cur_pc, 1
   br label %pnext
@@ -2038,7 +2035,7 @@ pnext:
   br i1 %more_p, label %ploop, label %free_pm
 
 free_pm:
-  call void @mmb_free(ptr %pm_arr)
+  call void @lml_free(ptr %pm_arr)
   br label %hnext
 
 hnext:
@@ -2139,7 +2136,7 @@ cnext:
   br i1 %more_c, label %cloop, label %free_probes
 
 free_probes:
-  call void @mmb_free(ptr %probes)
+  call void @lml_free(ptr %probes)
   br label %ret_ok
 ret_ok:
   ret i32 1
@@ -2176,7 +2173,7 @@ loop:
   %i = phi i32 [ 0, %entry ], [ %i1, %next ]
   %i64 = zext i32 %i to i64
   %idp = getelementptr %struct.DiscoveryResult, ptr %res, i64 0, i32 3, i64 %i64, i32 0, i64 0
-  %eq = call i32 @wstr_eq(ptr %idp, ptr %id_w)
+  %eq = call i32 @lml_wstr_eq(ptr %idp, ptr %id_w)
   %hit = icmp ne i32 %eq, 0
   br i1 %hit, label %yes, label %next
 next:
@@ -2245,7 +2242,7 @@ entry:
   %z0 = call ptr @memset(ptr %res, i32 0, i64 %sz_res)
 
   %sz_ap = ptrtoint ptr getelementptr (%struct.ActivePaths, ptr null, i64 1) to i64
-  %ap = call ptr @mmb_alloc_zero(i64 %sz_ap)
+  %ap = call ptr @lml_alloc_zero(i64 %sz_ap)
   %ap_ok = call i32 @active_paths_query(ptr %ap)
   %ap_bad = icmp eq i32 %ap_ok, 0
   br i1 %ap_bad, label %inc_ap_w, label %run_backends
@@ -2255,8 +2252,8 @@ inc_ap_w:
 
 run_backends:
   %sz_hw16 = ptrtoint ptr getelementptr ([16 x %struct.HwMonitor], ptr null, i64 1) to i64
-  %wmi_mons = call ptr @mmb_alloc_zero(i64 %sz_hw16)
-  %ddc_mons = call ptr @mmb_alloc_zero(i64 %sz_hw16)
+  %wmi_mons = call ptr @lml_alloc_zero(i64 %sz_hw16)
+  %ddc_mons = call ptr @lml_alloc_zero(i64 %sz_hw16)
 
   ; 1. WMI first so DDC skips panels controlled by WMI
   %w_ok = call i32 @wmi_discover(ptr %svc_slot, ptr %pnp_cache_slot, ptr %ap, ptr %wmi_mons, ptr %wmi_cnt, ptr %warns)
@@ -2284,9 +2281,9 @@ run_backends:
   store i32 %w_sum2, ptr %wp, align 4
   store i32 %any_ok, ptr %sp, align 4
 
-  call void @mmb_free(ptr %ddc_mons)
-  call void @mmb_free(ptr %wmi_mons)
-  call void @mmb_free(ptr %ap)
+  call void @lml_free(ptr %ddc_mons)
+  call void @lml_free(ptr %wmi_mons)
+  call void @lml_free(ptr %ap)
   ret void
 }
 
@@ -2299,7 +2296,7 @@ entry:
   store ptr null, ptr %pnp_cache, align 8
   %co = call i32 @CoInitializeEx(ptr null, i32 0)
   %sz_res = ptrtoint ptr getelementptr (%struct.DiscoveryResult, ptr null, i64 1) to i64
-  %res = call ptr @mmb_alloc_zero(i64 %sz_res)
+  %res = call ptr @lml_alloc_zero(i64 %sz_res)
   call void @discover_all(ptr %svc, ptr %pnp_cache, ptr %res)
 
   %cntp = getelementptr %struct.DiscoveryResult, ptr %res, i64 0, i32 0
@@ -2319,8 +2316,8 @@ copy_loop:
   %dst_id = getelementptr %struct.SnapshotItem, ptr %out_snaps, i64 %i64, i32 0, i64 0
   %dst_nm = getelementptr %struct.SnapshotItem, ptr %out_snaps, i64 %i64, i32 1, i64 0
   %dst_br = getelementptr %struct.SnapshotItem, ptr %out_snaps, i64 %i64, i32 2
-  %c1 = call i32 @wstr_copy(ptr %dst_id, i32 160, ptr %src_id)
-  %c2 = call i32 @wstr_copy(ptr %dst_nm, i32 128, ptr %src_nm)
+  %c1 = call i32 @lml_wstr_copy(ptr %dst_id, i32 160, ptr %src_id)
+  %c2 = call i32 @lml_wstr_copy(ptr %dst_nm, i32 128, ptr %src_nm)
   %bv = load i32, ptr %src_br, align 4
   store i32 %bv, ptr %dst_br, align 4
   %i1 = add i32 %i, 1
@@ -2330,9 +2327,9 @@ copy_loop:
 cleanup:
   %mons_p = getelementptr %struct.DiscoveryResult, ptr %res, i64 0, i32 3, i64 0
   call void @hw_monitors_destroy(ptr %mons_p, i32 %cnt)
-  call void @mmb_free(ptr %res)
+  call void @lml_free(ptr %res)
   %pc_p = load ptr, ptr %pnp_cache, align 8
-  call void @mmb_free(ptr %pc_p)
+  call void @lml_free(ptr %pc_p)
   %svc_p = load ptr, ptr %svc, align 8
   call void @com_release(ptr %svc_p)
   %co_ok = icmp sge i32 %co, 0
@@ -2351,7 +2348,7 @@ ret_it:
 define internal void @worker_do_refresh(ptr %st, ptr %ev) minsize optsize {
 entry:
   %sz_res = ptrtoint ptr getelementptr (%struct.DiscoveryResult, ptr null, i64 1) to i64
-  %res = call ptr @mmb_alloc_zero(i64 %sz_res)
+  %res = call ptr @lml_alloc_zero(i64 %sz_res)
   %svc_slot = getelementptr %struct.WorkerState, ptr %st, i64 0, i32 2
   %pnp_slot = getelementptr %struct.WorkerState, ptr %st, i64 0, i32 4
   call void @discover_all(ptr %svc_slot, ptr %pnp_slot, ptr %res)
@@ -2365,11 +2362,11 @@ failed:
   %ev_rok = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 6
   store i32 0, ptr %ev_rok, align 4
   %ev_err = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 10, i64 0
-  %ce = call i32 @wstr_copy(ptr %ev_err, i32 160, ptr @w_err_disc)
+  %ce = call i32 @lml_wstr_copy(ptr %ev_err, i32 160, ptr @w_err_disc)
   %new_cnt_f = load i32, ptr %res, align 4
   %new_mons_f = getelementptr %struct.DiscoveryResult, ptr %res, i64 0, i32 3, i64 0
   call void @hw_monitors_destroy(ptr %new_mons_f, i32 %new_cnt_f)
-  call void @mmb_free(ptr %res)
+  call void @lml_free(ptr %res)
   ret void
 
 apply_new:
@@ -2418,8 +2415,8 @@ sloop:
   %did = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 8, i64 %i64, i32 0, i64 0
   %dnm = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 8, i64 %i64, i32 1, i64 0
   %dbr = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 8, i64 %i64, i32 2
-  %c1 = call i32 @wstr_copy(ptr %did, i32 160, ptr %sid)
-  %c2 = call i32 @wstr_copy(ptr %dnm, i32 128, ptr %snm)
+  %c1 = call i32 @lml_wstr_copy(ptr %did, i32 160, ptr %sid)
+  %c2 = call i32 @lml_wstr_copy(ptr %dnm, i32 128, ptr %snm)
   %bv = load i32, ptr %sbr, align 4
   store i32 %bv, ptr %dbr, align 4
   %i1 = add i32 %i, 1
@@ -2427,7 +2424,7 @@ sloop:
   br i1 %more, label %sloop, label %done_free
 
 done_free:
-  call void @mmb_free(ptr %res)
+  call void @lml_free(ptr %res)
   ret void
 }
 
@@ -2460,7 +2457,7 @@ loop:
   %i = phi i32 [ 0, %entry ], [ %i1, %next ]
   %i64 = zext i32 %i to i64
   %idp = getelementptr %struct.WorkerState, ptr %st, i64 0, i32 3, i64 %i64, i32 0, i64 0
-  %eq = call i32 @wstr_eq(ptr %idp, ptr %id_w)
+  %eq = call i32 @lml_wstr_eq(ptr %idp, ptr %id_w)
   %hit = icmp ne i32 %eq, 0
   br i1 %hit, label %found, label %next
 found:
@@ -2480,7 +2477,7 @@ entry:
   %job_idx = alloca [16 x i32], align 4
   %threads = alloca [16 x ptr], align 8
 
-  %ucnt = call i32 @mmb_iclamp(i32 %ucnt_in, i32 0, i32 16)
+  %ucnt = call i32 @lml_iclamp(i32 %ucnt_in, i32 0, i32 16)
   store i32 %ucnt, ptr %out_count, align 4
   %empty = icmp sle i32 %ucnt, 0
   br i1 %empty, label %done, label %prep
@@ -2500,7 +2497,7 @@ loop:
   %uvp = getelementptr %struct.BrightnessUpdate, ptr %updates, i64 %i64, i32 2
   %ugen = load i64, ptr %ugp, align 8
   %uval0 = load i32, ptr %uvp, align 4
-  %uval = call i32 @mmb_iclamp(i32 %uval0, i32 0, i32 100)
+  %uval = call i32 @lml_iclamp(i32 %uval0, i32 0, i32 100)
 
   ; Pre-fill outcome skeleton
   %ogp = getelementptr %struct.ApplyOutcome, ptr %out_outcomes, i64 %i64, i32 0
@@ -2510,7 +2507,7 @@ loop:
   %oheff = getelementptr %struct.ApplyOutcome, ptr %out_outcomes, i64 %i64, i32 4
   %ofail = getelementptr %struct.ApplyOutcome, ptr %out_outcomes, i64 %i64, i32 5
   store i64 %ugen, ptr %ogp, align 8
-  %c1 = call i32 @wstr_copy(ptr %oid, i32 160, ptr %uid)
+  %c1 = call i32 @lml_wstr_copy(ptr %oid, i32 160, ptr %uid)
   store i32 %uval, ptr %oreq, align 4
   store i32 0, ptr %oeff, align 4
   store i32 0, ptr %oheff, align 4
@@ -2665,7 +2662,7 @@ entry:
 
 drop_ab:
   call void @LeaveCriticalSection(ptr %cs)
-  call void @mmb_free(ptr %ev)
+  call void @lml_free(ptr %ev)
   ret void
 
 push:
@@ -2680,7 +2677,7 @@ push:
 
 drop_full:
   call void @LeaveCriticalSection(ptr %cs)
-  call void @mmb_free(ptr %ev)
+  call void @lml_free(ptr %ev)
   ret void
 
 enqueue:
@@ -2710,7 +2707,7 @@ cmd_free:
   %c64 = zext i32 %ch to i64
   %cslot = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 6, i64 %c64
   %cmd = load ptr, ptr %cslot, align 8
-  call void @mmb_free(ptr %cmd)
+  call void @lml_free(ptr %cmd)
   %ch1 = add i32 %ch, 1
   %ch_next = and i32 %ch1, 15
   br label %cmd_loop
@@ -2728,14 +2725,14 @@ ev_free:
   %e64 = zext i32 %eh to i64
   %eslot = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 9, i64 %e64
   %ev = load ptr, ptr %eslot, align 8
-  call void @mmb_free(ptr %ev)
+  call void @lml_free(ptr %ev)
   %eh1 = add i32 %eh, 1
   %eh_next = and i32 %eh1, 31
   br label %ev_loop
 del_cs:
   %cs = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 0
   call void @DeleteCriticalSection(ptr %cs)
-  call void @mmb_free(ptr %w)
+  call void @lml_free(ptr %w)
   ret void
 }
 
@@ -2743,7 +2740,7 @@ define internal i32 @monitor_worker_thread(ptr %w) minsize optsize {
 entry:
   %co = call i32 @CoInitializeEx(ptr null, i32 0) ; COINIT_MULTITHREADED
   %sz_st = ptrtoint ptr getelementptr (%struct.WorkerState, ptr null, i64 1) to i64
-  %st = call ptr @mmb_alloc_zero(i64 %sz_st)
+  %st = call ptr @lml_alloc_zero(i64 %sz_st)
   %cs = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 0
   %cv = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 1
   %ab_p = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 2
@@ -2790,13 +2787,13 @@ pop_cmd:
   br i1 %is_stop, label %free_stop, label %send_started
 
 free_stop:
-  call void @mmb_free(ptr %cmd)
+  call void @lml_free(ptr %cmd)
   br label %cleanup
 
 send_started:
   ; Started only carries kind + req_id (16 bytes instead of full 15.2 KB struct)
   %sz_st_ev = ptrtoint ptr getelementptr (%struct.MonitorEvent, ptr null, i64 0, i32 2) to i64
-  %ev_st = call ptr @mmb_alloc_zero(i64 %sz_st_ev)
+  %ev_st = call ptr @lml_alloc_zero(i64 %sz_st_ev)
   store i32 1, ptr %ev_st, align 4 ; Started = 1
   %st_req = getelementptr %struct.MonitorEvent, ptr %ev_st, i64 0, i32 1
   store i64 %req_id, ptr %st_req, align 8
@@ -2807,7 +2804,7 @@ send_started:
   %sz_app_ev = ptrtoint ptr getelementptr (%struct.MonitorEvent, ptr null, i64 0, i32 6) to i64
   %sz_full_ev = ptrtoint ptr getelementptr (%struct.MonitorEvent, ptr null, i64 1) to i64
   %sz_res_ev = select i1 %is_app_only, i64 %sz_app_ev, i64 %sz_full_ev
-  %ev = call ptr @mmb_alloc_zero(i64 %sz_res_ev)
+  %ev = call ptr @lml_alloc_zero(i64 %sz_res_ev)
   %ev_req = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 1
   store i64 %req_id, ptr %ev_req, align 8
 
@@ -2841,7 +2838,7 @@ do_app_ref:
   br label %finish_cmd
 
 finish_cmd:
-  call void @mmb_free(ptr %cmd)
+  call void @lml_free(ptr %cmd)
   call void @worker_push_event(ptr %w, ptr %ev)
   br label %wait_loop
 
@@ -2857,11 +2854,11 @@ cleanup:
   call void @hw_monitors_destroy(ptr %mons, i32 %cnt)
   %pnp_p = getelementptr %struct.WorkerState, ptr %st, i64 0, i32 4
   %pnp_c = load ptr, ptr %pnp_p, align 8
-  call void @mmb_free(ptr %pnp_c)
+  call void @lml_free(ptr %pnp_c)
   %svc_p = getelementptr %struct.WorkerState, ptr %st, i64 0, i32 2
   %svc = load ptr, ptr %svc_p, align 8
   call void @com_release(ptr %svc)
-  call void @mmb_free(ptr %st)
+  call void @lml_free(ptr %st)
   %co_ok = icmp sge i32 %co, 0
   br i1 %co_ok, label %do_uninit, label %mark_down
 do_uninit:
@@ -2894,11 +2891,11 @@ entry:
 
 alloc:
   %sz_cmd = ptrtoint ptr getelementptr (%struct.MonitorCmd, ptr null, i64 1) to i64
-  %cmd = call ptr @mmb_alloc_zero(i64 %sz_cmd)
+  %cmd = call ptr @lml_alloc_zero(i64 %sz_cmd)
   store i32 %kind, ptr %cmd, align 4
   %rp = getelementptr %struct.MonitorCmd, ptr %cmd, i64 0, i32 1
   store i64 %req_id, ptr %rp, align 8
-  %ucnt = call i32 @mmb_iclamp(i32 %ucnt_in, i32 0, i32 16)
+  %ucnt = call i32 @lml_iclamp(i32 %ucnt_in, i32 0, i32 16)
   %cp = getelementptr %struct.MonitorCmd, ptr %cmd, i64 0, i32 2
   store i32 %ucnt, ptr %cp, align 4
   %has_u = icmp sgt i32 %ucnt, 0
@@ -2944,7 +2941,7 @@ push_it:
 
 fail_unlock:
   call void @LeaveCriticalSection(ptr %cs)
-  call void @mmb_free(ptr %cmd)
+  call void @lml_free(ptr %cmd)
   br label %fail
 fail:
   ret i32 0
@@ -2953,7 +2950,7 @@ fail:
 define dso_local i32 @monitor_worker_start() minsize optsize {
 entry:
   %sz_w = ptrtoint ptr getelementptr (%struct.MonitorWorker, ptr null, i64 1) to i64
-  %w = call ptr @mmb_alloc_zero(i64 %sz_w)
+  %w = call ptr @lml_alloc_zero(i64 %sz_w)
   %cs = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 0
   %cv = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 1
   call void @InitializeCriticalSection(ptr %cs)
@@ -2968,7 +2965,7 @@ good:
 bad:
   store ptr null, ptr @g_active_worker, align 8
   call void @DeleteCriticalSection(ptr %cs)
-  call void @mmb_free(ptr %w)
+  call void @lml_free(ptr %w)
   ret i32 0
 }
 

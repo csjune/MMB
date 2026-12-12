@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "packages": {
+    "lml/core": {
+      "spec": "github:lml-pkg/std@main#core",
+      "commit": "16c116e2d5606ca87460915480d6b2a77323ec7a"
+    },
+    "lml/gfx": {
+      "spec": "github:lml-pkg/std@main#gfx",
+      "commit": "16c116e2d5606ca87460915480d6b2a77323ec7a"
+    },
+    "lml/win": {
+      "spec": "github:lml-pkg/std@main#win",
+      "commit": "16c116e2d5606ca87460915480d6b2a77323ec7a"
+    },
+    "lml/tray": {
+      "spec": "github:lml-pkg/std@main#tray",
+      "commit": "16c116e2d5606ca87460915480d6b2a77323ec7a"
+    },
+    "lml/test": {
+      "spec": "github:lml-pkg/std@main#test",
+      "commit": "16c116e2d5606ca87460915480d6b2a77323ec7a"
+    }
+  }
+}

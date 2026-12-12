@@ -1,11 +1,8 @@
-; test_runner.ll — Zero-CRT console test suite verifying all LLVM IR modules:
+; test_runner.ll — Console test suite verifying all LLVM IR modules:
 ; UTF-16/math runtime, monitor state, 5% snap scroll, WheelAccumulator,
 ; tooltip formatting, request timeout/coalescing, popup layout & hit-test,
 ; SDF AA renderer bit-for-bit parity, monbcon DDC/WMI scaling & PnP parsing,
 ; .rsrc icon loading, Windows theme read, and live DDC/WMI discovery smoke test.
-
-target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-target triple = "x86_64-pc-windows-msvc"
 
 %struct.Rect = type { i32, i32, i32, i32 }
 %struct.RectF = type { float, float, float, float }
@@ -25,7 +22,8 @@ target triple = "x86_64-pc-windows-msvc"
 %struct.BrightnessUpdate = type { i64, [160 x i16], i32 }
 %struct.ApplyOutcome = type { i64, [160 x i16], i32, i32, i32, i32 }
 %struct.SnapshotItem = type { [160 x i16], [128 x i16], i32 }
-%struct.Canvas = type { ptr, i32, i32, i32, i32, i32, i32 }
+%struct.LmlCanvas = type { ptr, i32, i32, i32, i32, i32, i32, i32 }
+%struct.LmlByteBuf = type { ptr, i32, i32 }
 %struct.RenderState = type {
     ptr, i32, i32, i32, i32, i32, i32, ptr,
     float, i32, i32, i32, i32, i32, i32, i32
@@ -67,19 +65,19 @@ define dso_local void @tray_stop_timer(i32 %id) { ret void }
 @g_monitor_count = external global i32
 
 declare float @llvm.fabs.f32(float)
-declare ptr @mmb_alloc_zero(i64)
-declare void @mmb_free(ptr)
-declare i32 @mmb_floor_i32(float)
-declare i32 @mmb_ceil_i32(float)
-declare i32 @mmb_round_i32(float)
-declare float @mmb_fclamp(float, float, float)
-declare i32 @wstr_len(ptr)
-declare i32 @wstr_eq(ptr, ptr)
-declare i32 @wstr_eq_icase(ptr, ptr)
-declare i32 @wstr_copy(ptr, i32, ptr)
-declare i32 @wstr_from_u32(ptr, i32, i32)
+declare ptr @lml_alloc_zero(i64)
+declare void @lml_free(ptr)
+declare i32 @lml_floor_i32(float)
+declare i32 @lml_ceil_i32(float)
+declare i32 @lml_round_i32(float)
+declare float @lml_fclamp(float, float, float)
+declare i32 @lml_wstr_len(ptr)
+declare i32 @lml_wstr_eq(ptr, ptr)
+declare i32 @lml_wstr_eq_icase(ptr, ptr)
+declare i32 @lml_wstr_copy(ptr, i32, ptr)
+declare i32 @lml_wstr_from_u32(ptr, i32, i32)
 declare void @wstr_normalize_pnp(ptr)
-declare void @wstr_trim(ptr)
+declare void @lml_wstr_trim_inplace(ptr)
 
 declare i32 @state_brightness_after_scroll(i32, i32)
 declare i32 @wheel_accumulate(ptr, i32)
@@ -107,8 +105,8 @@ declare i32 @req_finish(i64)
 declare i32 @req_collect_inflight(ptr, i32)
 declare void @req_reset()
 
-declare i32 @theme_is_dark()
-declare i32 @theme_accent_rgb(i32)
+declare i32 @lml_theme_system_dark()
+declare i32 @lml_theme_accent_rgb(i32)
 declare i32 @theme_parse_helper_args(ptr)
 
 declare i32 @mon_raw_to_percent(i32, i32, i32)
@@ -117,11 +115,12 @@ declare i32 @mon_pnp_from_device_path(ptr, ptr, i32)
 declare i32 @mon_wmi_instance_to_pnp(ptr, ptr, i32)
 declare i32 @mon_discover_once(ptr, ptr)
 
-declare i32 @render_color_to_colorref(i32)
-declare i32 @render_blend_pixel(i32, i32, float, float)
-declare float @render_rounded_box_sdf(float, float, float)
-declare void @canvas_fill_rounded_rect(ptr, float, float, float, float, float, i32, float)
-declare void @canvas_stroke_rounded_rect(ptr, float, float, float, float, float, float, i32, float)
+declare i32 @lml_color_to_colorref(i32)
+declare i32 @lml_blend_pixel(i32, i32, float, float)
+declare float @lml_rounded_box_sdf(float, float, float)
+declare void @lml_canvas_init(ptr, ptr, i32, i32, i32)
+declare void @lml_canvas_fill_rrect(ptr, float, float, float, float, float, i32, float)
+declare void @lml_canvas_stroke_rrect(ptr, float, float, float, float, float, float, i32, float)
 declare void @render_paint(ptr, i32, i32, float, ptr, ptr)
 declare void @render_destroy()
 declare i32 @monitor_worker_start()
@@ -130,10 +129,17 @@ declare i32 @monitor_worker_send_refresh(i64)
 declare ptr @monitor_worker_try_recv(ptr)
 declare ptr @memset(ptr, i32, i64)
 
+declare void @lml_buf_init(ptr)
+declare void @lml_buf_free(ptr)
+declare i32 @lml_buf_push_cstr(ptr, ptr)
+declare i32 @lml_buf_push_u32_dec(ptr, i32)
+declare void @lml_test_print(ptr)
+declare void @lml_test_reset()
+declare void @lml_test_record(ptr, i32)
+declare i32 @lml_test_finish()
+
 declare i32 @popup_should_suppress_tray_toggle(i32, i64, i64)
 
-declare dllimport ptr @GetStdHandle(i32)
-declare dllimport i32 @WriteFile(ptr, ptr, i32, ptr, ptr)
 declare dllimport void @ExitProcess(i32)
 declare dllimport ptr @GetModuleHandleW(ptr)
 declare dllimport ptr @LoadImageW(ptr, ptr, i32, i32, i32, i32)
@@ -150,31 +156,25 @@ declare dllimport void @Sleep(i32)
 ; Test harness globals & messages
 ; ============================================================================
 
-@g_passed = internal global i32 0, align 4
-@g_failed = internal global i32 0, align 4
 @g_snaps = internal global [16 x %struct.SnapshotItem] zeroinitializer, align 8
 @g_upds = internal global [16 x %struct.BrightnessUpdate] zeroinitializer, align 8
 @g_outs = internal global [16 x %struct.ApplyOutcome] zeroinitializer, align 8
 
-@msg_pass = private unnamed_addr constant [7 x i8] c"[PASS] "
-@msg_fail = private unnamed_addr constant [7 x i8] c"[FAIL] "
-@msg_nl = private unnamed_addr constant [2 x i8] c"\0D\0A"
-@msg_t1 = private unnamed_addr constant [24 x i8] c"runtime & UTF-16 helpers"
-@msg_t2 = private unnamed_addr constant [25 x i8] c"5% scroll snap & clamping"
-@msg_t3 = private unnamed_addr constant [16 x i8] c"WheelAccumulator"
-@msg_t4 = private unnamed_addr constant [32 x i8] c"monitor state & tooltip (<=127u)"
-@msg_t5 = private unnamed_addr constant [27 x i8] c"request timeout & coalesce "
-@msg_t6 = private unnamed_addr constant [31 x i8] c"popup layout, slider & hit-test"
-@msg_t7 = private unnamed_addr constant [35 x i8] c"GDI SDF AA bit-for-bit stroke match"
-@msg_t8 = private unnamed_addr constant [29 x i8] c"monbcon scaling & PnP parsing"
-@msg_t9 = private unnamed_addr constant [28 x i8] c"embedded .rsrc icons (1,2,3)"
-@msg_t10 = private unnamed_addr constant [34 x i8] c"live theme & DDC/WMI monitor probe"
-@msg_t11 = private unnamed_addr constant [36 x i8] c"end-to-end GDI ClearType popup paint"
-@msg_t12 = private unnamed_addr constant [34 x i8] c"background monitor worker thread  "
-@msg_t13 = private unnamed_addr constant [34 x i8] c"theme helper CLI argument parsing "
-@msg_done_ok = private unnamed_addr constant [24 x i8] c"ALL LLVM IR TESTS PASSED"
-@msg_done_fail = private unnamed_addr constant [24 x i8] c"SOME LLVM IR TEST FAILED"
-@msg_mon_cnt = private unnamed_addr constant [23 x i8] c"  discovered monitors: "
+@msg_nl = private unnamed_addr constant [3 x i8] c"\0D\0A\00"
+@msg_t1 = private unnamed_addr constant [25 x i8] c"runtime & UTF-16 helpers\00"
+@msg_t2 = private unnamed_addr constant [26 x i8] c"5% scroll snap & clamping\00"
+@msg_t3 = private unnamed_addr constant [17 x i8] c"WheelAccumulator\00"
+@msg_t4 = private unnamed_addr constant [33 x i8] c"monitor state & tooltip (<=127u)\00"
+@msg_t5 = private unnamed_addr constant [27 x i8] c"request timeout & coalesce\00"
+@msg_t6 = private unnamed_addr constant [32 x i8] c"popup layout, slider & hit-test\00"
+@msg_t7 = private unnamed_addr constant [36 x i8] c"GDI SDF AA bit-for-bit stroke match\00"
+@msg_t8 = private unnamed_addr constant [30 x i8] c"monbcon scaling & PnP parsing\00"
+@msg_t9 = private unnamed_addr constant [29 x i8] c"embedded .rsrc icons (1,2,3)\00"
+@msg_t10 = private unnamed_addr constant [35 x i8] c"live theme & DDC/WMI monitor probe\00"
+@msg_t11 = private unnamed_addr constant [37 x i8] c"end-to-end GDI ClearType popup paint\00"
+@msg_t12 = private unnamed_addr constant [33 x i8] c"background monitor worker thread\00"
+@msg_t13 = private unnamed_addr constant [34 x i8] c"theme helper CLI argument parsing\00"
+@msg_mon_cnt = private unnamed_addr constant [24 x i8] c"  discovered monitors: \00"
 
 ; UTF-16 test fixtures
 @w_abc = private unnamed_addr constant [4 x i16] [i16 97, i16 98, i16 99, i16 0], align 2 ; "abc"
@@ -188,8 +188,8 @@ declare dllimport void @Sleep(i32)
 @w_cli_dark = private unnamed_addr constant [37 x i16] [i16 34, i16 67, i16 58, i16 92, i16 109, i16 109, i16 98, i16 46, i16 101, i16 120, i16 101, i16 34, i16 32, i16 45, i16 45, i16 109, i16 109, i16 98, i16 45, i16 116, i16 104, i16 101, i16 109, i16 101, i16 45, i16 104, i16 101, i16 108, i16 112, i16 101, i16 114, i16 32, i16 100, i16 97, i16 114, i16 107, i16 0], align 2
 @w_cli_light = private unnamed_addr constant [35 x i16] [i16 109, i16 109, i16 98, i16 46, i16 101, i16 120, i16 101, i16 32, i16 45, i16 45, i16 109, i16 109, i16 98, i16 45, i16 116, i16 104, i16 101, i16 109, i16 101, i16 45, i16 104, i16 101, i16 108, i16 112, i16 101, i16 114, i16 32, i16 108, i16 105, i16 103, i16 104, i16 116, i16 32, i16 32, i16 0], align 2
 @w_cli_extra = private unnamed_addr constant [34 x i16] [i16 109, i16 109, i16 98, i16 46, i16 101, i16 120, i16 101, i16 32, i16 45, i16 45, i16 109, i16 109, i16 98, i16 45, i16 116, i16 104, i16 101, i16 109, i16 101, i16 45, i16 104, i16 101, i16 108, i16 112, i16 101, i16 114, i16 32, i16 100, i16 97, i16 114, i16 107, i16 32, i16 120, i16 0], align 2
-@w_ver = private unnamed_addr constant [10 x i16] [i16 77, i16 77, i16 66, i16 32, i16 48, i16 46, i16 52, i16 46, i16 48, i16 0], align 2 ; "MMB 0.4.0"
-@w_tip1 = private unnamed_addr constant [26 x i16] [i16 77, i16 77, i16 66, i16 32, i16 48, i16 46, i16 52, i16 46, i16 48, i16 10, i16 66, i16 114, i16 105, i16 103, i16 104, i16 116, i16 110, i16 101, i16 115, i16 115, i16 58, i16 32, i16 55, i16 48, i16 37, i16 0], align 2 ; "MMB 0.4.0\nBrightness: 70%"
+@w_ver = private unnamed_addr constant [10 x i16] [i16 77, i16 77, i16 66, i16 32, i16 48, i16 46, i16 53, i16 46, i16 48, i16 0], align 2 ; "MMB 0.5.0"
+@w_tip1 = private unnamed_addr constant [26 x i16] [i16 77, i16 77, i16 66, i16 32, i16 48, i16 46, i16 53, i16 46, i16 48, i16 10, i16 66, i16 114, i16 105, i16 103, i16 104, i16 116, i16 110, i16 101, i16 115, i16 115, i16 58, i16 32, i16 55, i16 48, i16 37, i16 0], align 2 ; "MMB 0.5.0\nBrightness: 70%"
 @w_m1_id = private unnamed_addr constant [5 x i16] [i16 100, i16 100, i16 99, i16 49, i16 0], align 2 ; "ddc1"
 @w_m2_id = private unnamed_addr constant [5 x i16] [i16 100, i16 100, i16 99, i16 50, i16 0], align 2 ; "ddc2"
 @w_dell = private unnamed_addr constant [5 x i16] [i16 68, i16 101, i16 108, i16 108, i16 0], align 2 ; "Dell"
@@ -206,110 +206,33 @@ declare dllimport void @Sleep(i32)
 @w_wmi_in2 = private unnamed_addr constant [24 x i16] [i16 68, i16 73, i16 83, i16 80, i16 76, i16 65, i16 89, i16 92, i16 66, i16 79, i16 69, i16 49, i16 50, i16 51, i16 52, i16 92, i16 52, i16 38, i16 65, i16 66, i16 67, i16 68, i16 95, i16 0], align 2
 
 ; ============================================================================
-; Console output & assertion helper
-; ============================================================================
-
-define internal void @con_write(ptr %buf, i32 %len) {
-  %wr = alloca i32, align 4
-  %h = call ptr @GetStdHandle(i32 -11) ; STD_OUTPUT_HANDLE
-  %ok = call i32 @WriteFile(ptr %h, ptr %buf, i32 %len, ptr %wr, ptr null)
-  ret void
-}
-
-define internal void @con_write_u32(i32 %val) {
-entry:
-  %buf = alloca [16 x i8], align 1
-  %out = alloca [16 x i8], align 1
-  %z = icmp eq i32 %val, 0
-  br i1 %z, label %zero, label %digits
-zero:
-  store i8 48, ptr %buf, align 1
-  call void @con_write(ptr %buf, i32 1)
-  ret void
-digits:
-  br label %dloop
-dloop:
-  %v = phi i32 [ %val, %digits ], [ %q, %dloop ]
-  %n = phi i32 [ 0, %digits ], [ %n1, %dloop ]
-  %q = udiv i32 %v, 10
-  %r = urem i32 %v, 10
-  %ch32 = add i32 %r, 48
-  %ch = trunc i32 %ch32 to i8
-  %n64 = zext i32 %n to i64
-  %p = getelementptr [16 x i8], ptr %buf, i64 0, i64 %n64
-  store i8 %ch, ptr %p, align 1
-  %n1 = add i32 %n, 1
-  %more = icmp ne i32 %q, 0
-  br i1 %more, label %dloop, label %rev
-rev:
-  br label %rloop
-rloop:
-  %i = phi i32 [ 0, %rev ], [ %i1, %rloop ]
-  %s0 = sub i32 %n1, 1
-  %si = sub i32 %s0, %i
-  %s64 = zext i32 %si to i64
-  %i64 = zext i32 %i to i64
-  %sp = getelementptr [16 x i8], ptr %buf, i64 0, i64 %s64
-  %dp = getelementptr [16 x i8], ptr %out, i64 0, i64 %i64
-  %c = load i8, ptr %sp, align 1
-  store i8 %c, ptr %dp, align 1
-  %i1 = add i32 %i, 1
-  %rmore = icmp slt i32 %i1, %n1
-  br i1 %rmore, label %rloop, label %print
-print:
-  call void @con_write(ptr %out, i32 %n1)
-  ret void
-}
-
-define internal void @report_test(ptr %name, i32 %len, i1 %ok) {
-entry:
-  br i1 %ok, label %pass, label %fail
-pass:
-  %p0 = load i32, ptr @g_passed, align 4
-  %p1 = add i32 %p0, 1
-  store i32 %p1, ptr @g_passed, align 4
-  call void @con_write(ptr @msg_pass, i32 7)
-  br label %tail
-fail:
-  %f0 = load i32, ptr @g_failed, align 4
-  %f1 = add i32 %f0, 1
-  store i32 %f1, ptr @g_failed, align 4
-  call void @con_write(ptr @msg_fail, i32 7)
-  br label %tail
-tail:
-  call void @con_write(ptr %name, i32 %len)
-  call void @con_write(ptr @msg_nl, i32 2)
-  ret void
-}
-
-; ============================================================================
-; Test Cases 1..10
+; Test Cases 1..13 (reporting via lml/test)
 ; ============================================================================
 
 define internal i1 @test_1_runtime() {
   %buf = alloca [32 x i16], align 2
-  %l1 = call i32 @wstr_len(ptr @w_abc)
+  %l1 = call i32 @lml_wstr_len(ptr @w_abc)
   %ok1 = icmp eq i32 %l1, 3
-  %e1 = call i32 @wstr_eq_icase(ptr @w_abc, ptr @w_ABC)
+  %e1 = call i32 @lml_wstr_eq_icase(ptr @w_abc, ptr @w_ABC)
   %ok2 = icmp ne i32 %e1, 0
-  %c1 = call i32 @wstr_copy(ptr %buf, i32 32, ptr @w_pad)
-  call void @wstr_trim(ptr %buf)
-  %e2 = call i32 @wstr_eq(ptr %buf, ptr @w_hi)
+  %c1 = call i32 @lml_wstr_copy(ptr %buf, i32 32, ptr @w_pad)
+  call void @lml_wstr_trim_inplace(ptr %buf)
+  %e2 = call i32 @lml_wstr_eq(ptr %buf, ptr @w_hi)
   %ok3 = icmp ne i32 %e2, 0
-  %u1 = call i32 @wstr_from_u32(ptr %buf, i32 32, i32 12345)
-  %e3 = call i32 @wstr_eq(ptr %buf, ptr @w_12345)
+  %u1 = call i32 @lml_wstr_from_u32(ptr %buf, i32 32, i32 12345)
+  %e3 = call i32 @lml_wstr_eq(ptr %buf, ptr @w_12345)
   %ok4 = icmp ne i32 %e3, 0
-  %fl = call i32 @mmb_floor_i32(float -1.25)
-  %cl = call i32 @mmb_ceil_i32(float 1.25)
-  %rn = call i32 @mmb_round_i32(float 0x4004CCCCC0000000) ; 2.6f
+  %fl = call i32 @lml_floor_i32(float -1.25)
+  %cl = call i32 @lml_ceil_i32(float 1.25)
+  %rn = call i32 @lml_round_i32(float 0x4004CCCCC0000000) ; 2.6f
   %ok5 = icmp eq i32 %fl, -2
   %ok6 = icmp eq i32 %cl, 2
   %ok7 = icmp eq i32 %rn, 3
   ; UTF-16 surrogate pair truncation safety: cap=3 must drop dangling high surrogate
-  %sl1 = call i32 @wstr_copy(ptr %buf, i32 3, ptr @w_surr)
-  %se1 = call i32 @wstr_eq(ptr %buf, ptr @w_A)
-  %sl2 = call i32 @wstr_copy(ptr %buf, i32 4, ptr @w_surr)
-  %se2 = call i32 @wstr_eq(ptr %buf, ptr @w_surr)
+  %sl1 = call i32 @lml_wstr_copy(ptr %buf, i32 3, ptr @w_surr)
+  %se1 = call i32 @lml_wstr_eq(ptr %buf, ptr @w_A)
+  %sl2 = call i32 @lml_wstr_copy(ptr %buf, i32 4, ptr @w_surr)
+  %se2 = call i32 @lml_wstr_eq(ptr %buf, ptr @w_surr)
   %ok8 = icmp eq i32 %sl1, 1
   %ok9 = icmp ne i32 %se1, 0
   %ok10 = icmp eq i32 %sl2, 3
@@ -378,27 +301,27 @@ define internal i1 @test_4_state_tooltip() {
   %tip = alloca [128 x i16], align 2
   call void @state_clear()
   call void @state_format_tooltip(ptr %tip)
-  %e0 = call i32 @wstr_eq(ptr %tip, ptr @w_ver)
+  %e0 = call i32 @lml_wstr_eq(ptr %tip, ptr @w_ver)
   %ok0 = icmp ne i32 %e0, 0
 
   ; 1 monitor @ 70%
   %s0_id = getelementptr [16 x %struct.SnapshotItem], ptr @g_snaps, i64 0, i64 0, i32 0, i64 0
   %s0_nm = getelementptr [16 x %struct.SnapshotItem], ptr @g_snaps, i64 0, i64 0, i32 1, i64 0
   %s0_br = getelementptr [16 x %struct.SnapshotItem], ptr @g_snaps, i64 0, i64 0, i32 2
-  %c1 = call i32 @wstr_copy(ptr %s0_id, i32 160, ptr @w_m1_id)
-  %c2 = call i32 @wstr_copy(ptr %s0_nm, i32 128, ptr @w_dell)
+  %c1 = call i32 @lml_wstr_copy(ptr %s0_id, i32 160, ptr @w_m1_id)
+  %c2 = call i32 @lml_wstr_copy(ptr %s0_nm, i32 128, ptr @w_dell)
   store i32 70, ptr %s0_br, align 4
   call void @state_replace_snapshots(i64 1, ptr @g_snaps, i32 1)
   call void @state_format_tooltip(ptr %tip)
-  %e1 = call i32 @wstr_eq(ptr %tip, ptr @w_tip1)
+  %e1 = call i32 @lml_wstr_eq(ptr %tip, ptr @w_tip1)
   %ok1 = icmp ne i32 %e1, 0
 
   ; 2 monitors + sync_all update + pending + reconcile failure rollback
   %s1_id = getelementptr [16 x %struct.SnapshotItem], ptr @g_snaps, i64 0, i64 1, i32 0, i64 0
   %s1_nm = getelementptr [16 x %struct.SnapshotItem], ptr @g_snaps, i64 0, i64 1, i32 1, i64 0
   %s1_br = getelementptr [16 x %struct.SnapshotItem], ptr @g_snaps, i64 0, i64 1, i32 2
-  %c3 = call i32 @wstr_copy(ptr %s1_id, i32 160, ptr @w_m2_id)
-  %c4 = call i32 @wstr_copy(ptr %s1_nm, i32 128, ptr @w_lg)
+  %c3 = call i32 @lml_wstr_copy(ptr %s1_id, i32 160, ptr @w_m2_id)
+  %c4 = call i32 @lml_wstr_copy(ptr %s1_nm, i32 128, ptr @w_lg)
   store i32 40, ptr %s1_br, align 4
   call void @state_replace_snapshots(i64 2, ptr @g_snaps, i32 2)
   %chg = call i32 @state_update_brightness(ptr @w_m1_id, i32 85, i32 1)
@@ -417,7 +340,7 @@ define internal i1 @test_4_state_tooltip() {
   %o0_he = getelementptr [16 x %struct.ApplyOutcome], ptr @g_outs, i64 0, i64 0, i32 4
   %o0_fl = getelementptr [16 x %struct.ApplyOutcome], ptr @g_outs, i64 0, i64 0, i32 5
   store i64 2, ptr %o0_g, align 8
-  %c5 = call i32 @wstr_copy(ptr %o0_id, i32 160, ptr @w_m2_id)
+  %c5 = call i32 @lml_wstr_copy(ptr %o0_id, i32 160, ptr @w_m2_id)
   store i32 85, ptr %o0_rq, align 4
   store i32 40, ptr %o0_ef, align 4
   store i32 1, ptr %o0_he, align 4
@@ -428,7 +351,7 @@ define internal i1 @test_4_state_tooltip() {
   %ok6 = icmp eq i32 %b2_after, 40
 
   call void @state_format_tooltip(ptr %tip)
-  %tlen = call i32 @wstr_len(ptr %tip)
+  %tlen = call i32 @lml_wstr_len(ptr %tip)
   %ok7 = icmp ule i32 %tlen, 127
 
   call void @state_clear()
@@ -469,8 +392,8 @@ define internal i1 @test_5_requests() {
   call void @req_reset()
   %u1_id = getelementptr %struct.BrightnessUpdate, ptr %u1, i64 0, i32 1, i64 0
   %u2_id = getelementptr %struct.BrightnessUpdate, ptr %u2, i64 0, i32 1, i64 0
-  %cu1 = call i32 @wstr_copy(ptr %u1_id, i32 160, ptr @w_m1_id)
-  %cu2 = call i32 @wstr_copy(ptr %u2_id, i32 160, ptr @w_m2_id)
+  %cu1 = call i32 @lml_wstr_copy(ptr %u1_id, i32 160, ptr @w_m1_id)
+  %cu2 = call i32 @lml_wstr_copy(ptr %u2_id, i32 160, ptr @w_m2_id)
   call void @req_track(i64 100, ptr %u1, i32 1)
   call void @req_mark_started(i64 100, i64 5000)
   %d3 = call i32 @req_request_refresh(ptr %id1) ; 0 = Send
@@ -558,14 +481,14 @@ define internal i1 @test_6_layout_popup() {
 
 define internal i1 @test_7_sdf_renderer() {
 entry:
-  %c = alloca %struct.Canvas, align 8
-  %cr = call i32 @render_color_to_colorref(i32 1193046) ; 0x123456 -> 0x00563412 = 5649426
+  %c = alloca %struct.LmlCanvas, align 8
+  %cr = call i32 @lml_color_to_colorref(i32 1193046) ; 0x123456 -> 0x00563412 = 5649426
   %ok1 = icmp eq i32 %cr, 5649426
-  %bl = call i32 @render_blend_pixel(i32 -16777216, i32 16777215, float 5.000000e-01, float 1.0) ; 0xFF808080 = -8355712
+  %bl = call i32 @lml_blend_pixel(i32 -16777216, i32 16777215, float 5.000000e-01, float 1.0) ; 0xFF808080 = -8355712
   %ok2 = icmp eq i32 %bl, -8355712
 
   ; Fill rounded rect 20x20
-  %buf20 = call ptr @mmb_alloc_zero(i64 1600) ; 400 * 4
+  %buf20 = call ptr @lml_alloc_zero(i64 1600) ; 400 * 4
   br label %init20
 init20:
   %k = phi i64 [ 0, %entry ], [ %k1, %init20 ]
@@ -576,32 +499,19 @@ init20:
   br i1 %m20, label %init20, label %run20
 
 run20:
-  %cp0 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 0
-  %cp1 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 1
-  %cp2 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 2
-  %cp3 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 3
-  %cp4 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 4
-  %cp5 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 5
-  %cp6 = getelementptr %struct.Canvas, ptr %c, i64 0, i32 6
-  store ptr %buf20, ptr %cp0, align 8
-  store i32 20, ptr %cp1, align 4
-  store i32 20, ptr %cp2, align 4
-  store i32 0, ptr %cp3, align 4
-  store i32 0, ptr %cp4, align 4
-  store i32 20, ptr %cp5, align 4
-  store i32 20, ptr %cp6, align 4
-  call void @canvas_fill_rounded_rect(ptr %c, float 2.0, float 2.0, float 1.800000e+01, float 1.800000e+01, float 6.0, i32 16777215, float 1.0)
+  call void @lml_canvas_init(ptr %c, ptr %buf20, i32 20, i32 20, i32 20)
+  call void @lml_canvas_fill_rrect(ptr %c, float 2.0, float 2.0, float 1.800000e+01, float 1.800000e+01, float 6.0, i32 16777215, float 1.0)
   %center_p = getelementptr i32, ptr %buf20, i64 210 ; 10*20+10
   %corner_p = getelementptr i32, ptr %buf20, i64 42  ; 2*20+2
   %center = load i32, ptr %center_p, align 4
   %corner = load i32, ptr %corner_p, align 4
   %ok3 = icmp eq i32 %center, -1        ; 0xFFFFFFFF
   %ok4 = icmp eq i32 %corner, -14671840 ; 0xFF202020
-  call void @mmb_free(ptr %buf20)
+  call void @lml_free(ptr %buf20)
 
-  ; Bit-for-bit stroke_rounded_rect vs brute-force SDF on 64x48
-  %fast = call ptr @mmb_alloc_zero(i64 12288) ; 64*48*4
-  %ref = call ptr @mmb_alloc_zero(i64 12288)
+  ; Bit-for-bit stroke_rrect vs brute-force SDF on 64x48
+  %fast = call ptr @lml_alloc_zero(i64 12288) ; 64*48*4
+  %ref = call ptr @lml_alloc_zero(i64 12288)
   br label %init64
 init64:
   %j = phi i64 [ 0, %run20 ], [ %j1, %init64 ]
@@ -614,14 +524,8 @@ init64:
   br i1 %m64, label %init64, label %run_stroke
 
 run_stroke:
-  store ptr %fast, ptr %cp0, align 8
-  store i32 64, ptr %cp1, align 4
-  store i32 48, ptr %cp2, align 4
-  store i32 0, ptr %cp3, align 4
-  store i32 0, ptr %cp4, align 4
-  store i32 64, ptr %cp5, align 4
-  store i32 48, ptr %cp6, align 4
-  call void @canvas_stroke_rounded_rect(ptr %c, float 5.000000e-01, float 5.000000e-01, float 6.350000e+01, float 4.750000e+01, float 1.125000e+01, float 1.5, i32 6316128, float 1.0)
+  call void @lml_canvas_init(ptr %c, ptr %fast, i32 64, i32 48, i32 64)
+  call void @lml_canvas_stroke_rrect(ptr %c, float 5.000000e-01, float 5.000000e-01, float 6.350000e+01, float 4.750000e+01, float 1.125000e+01, float 1.5, i32 6316128, float 1.0)
   ; Brute-force reference: hx=31.5, hy=23.5, cx=32.0, cy=24.0, r=11.25, hs=0.75
   br label %bf_y
 bf_y:
@@ -641,11 +545,11 @@ bf_x:
   %px_cx = fsub float %px, 3.200000e+01
   %adx = call float @llvm.fabs.f32(float %px_cx)
   %dx = fsub float %adx, 2.025000e+01 ; 31.5 - 11.25
-  %sd0 = call float @render_rounded_box_sdf(float %dx, float %dy, float 1.125000e+01)
+  %sd0 = call float @lml_rounded_box_sdf(float %dx, float %dy, float 1.125000e+01)
   %sd = call float @llvm.fabs.f32(float %sd0)
   %dist = fsub float %sd, 7.500000e-01
   %cov0 = fsub float 5.000000e-01, %dist
-  %cov = call float @mmb_fclamp(float %cov0, float 0.0, float 1.0)
+  %cov = call float @lml_fclamp(float %cov0, float 0.0, float 1.0)
   %vis = fcmp ogt float %cov, 0.0
   br i1 %vis, label %bf_put, label %bf_xnext
 bf_put:
@@ -653,7 +557,7 @@ bf_put:
   %idx = add i64 %roff, %x64
   %el = getelementptr i32, ptr %ref, i64 %idx
   %dst = load i32, ptr %el, align 4
-  %nb = call i32 @render_blend_pixel(i32 %dst, i32 6316128, float 1.0, float %cov)
+  %nb = call i32 @lml_blend_pixel(i32 %dst, i32 6316128, float 1.0, float %cov)
   store i32 %nb, ptr %el, align 4
   br label %bf_xnext
 bf_xnext:
@@ -681,8 +585,8 @@ cmp_next:
   br i1 %cm, label %cmp_loop, label %cmp_done
 cmp_done:
   %match = phi i1 [ false, %cmp_loop ], [ true, %cmp_next ]
-  call void @mmb_free(ptr %fast)
-  call void @mmb_free(ptr %ref)
+  call void @lml_free(ptr %fast)
+  call void @lml_free(ptr %ref)
 
   %a1 = and i1 %ok1, %ok2
   %a2 = and i1 %ok3, %ok4
@@ -703,11 +607,11 @@ define internal i1 @test_8_monbcon_math() {
   %r8 = call i32 @mon_percent_to_raw(i32 100, i32 0, i32 -1)      ; -1 (u32::MAX)
 
   %p1 = call i32 @mon_pnp_from_device_path(ptr @w_devpath, ptr %pnp, i32 160)
-  %pe1 = call i32 @wstr_eq(ptr %pnp, ptr @w_pnp_exp)
+  %pe1 = call i32 @lml_wstr_eq(ptr %pnp, ptr @w_pnp_exp)
   %p2 = call i32 @mon_wmi_instance_to_pnp(ptr @w_wmi_in1, ptr %pnp, i32 160)
-  %pe2 = call i32 @wstr_eq(ptr %pnp, ptr @w_wmi_ex1)
+  %pe2 = call i32 @lml_wstr_eq(ptr %pnp, ptr @w_wmi_ex1)
   %p3 = call i32 @mon_wmi_instance_to_pnp(ptr @w_wmi_in2, ptr %pnp, i32 160)
-  %pe3 = call i32 @wstr_eq(ptr %pnp, ptr @w_wmi_in2)
+  %pe3 = call i32 @lml_wstr_eq(ptr %pnp, ptr @w_wmi_in2)
 
   %o1 = icmp eq i32 %r1, 0
   %o2 = icmp eq i32 %r2, 50
@@ -758,15 +662,20 @@ define internal i1 @test_9_rsrc_icons() {
 
 define internal i1 @test_10_live_hw() {
   %cnt = alloca i32, align 4
+  %sb = alloca %struct.LmlByteBuf, align 8
   store i32 0, ptr %cnt, align 4
-  %dark = call i32 @theme_is_dark()
-  %acc = call i32 @theme_accent_rgb(i32 %dark)
+  %dark = call i32 @lml_theme_system_dark()
+  %acc = call i32 @lml_theme_accent_rgb(i32 %dark)
   %ok_acc = icmp ne i32 %acc, 0
   %disc_ok = call i32 @mon_discover_once(ptr @g_snaps, ptr %cnt)
   %n = load i32, ptr %cnt, align 4
-  call void @con_write(ptr @msg_mon_cnt, i32 23)
-  call void @con_write_u32(i32 %n)
-  call void @con_write(ptr @msg_nl, i32 2)
+  call void @lml_buf_init(ptr %sb)
+  %b1 = call i32 @lml_buf_push_cstr(ptr %sb, ptr @msg_mon_cnt)
+  %b2 = call i32 @lml_buf_push_u32_dec(ptr %sb, i32 %n)
+  %b3 = call i32 @lml_buf_push_cstr(ptr %sb, ptr @msg_nl)
+  %sp = load ptr, ptr %sb, align 8
+  call void @lml_test_print(ptr %sp)
+  call void @lml_buf_free(ptr %sb)
   %ok_d = icmp ne i32 %disc_ok, 0
   %r = and i1 %ok_acc, %ok_d
   ret i1 %r
@@ -783,8 +692,8 @@ entry:
   %s0_id = getelementptr [16 x %struct.SnapshotItem], ptr @g_snaps, i64 0, i64 0, i32 0, i64 0
   %s0_nm = getelementptr [16 x %struct.SnapshotItem], ptr @g_snaps, i64 0, i64 0, i32 1, i64 0
   %s0_br = getelementptr [16 x %struct.SnapshotItem], ptr @g_snaps, i64 0, i64 0, i32 2
-  %c1 = call i32 @wstr_copy(ptr %s0_id, i32 160, ptr @w_m1_id)
-  %c2 = call i32 @wstr_copy(ptr %s0_nm, i32 128, ptr @w_dell)
+  %c1 = call i32 @lml_wstr_copy(ptr %s0_id, i32 160, ptr @w_m1_id)
+  %c2 = call i32 @lml_wstr_copy(ptr %s0_nm, i32 128, ptr @w_dell)
   store i32 65, ptr %s0_br, align 4
   call void @state_replace_snapshots(i64 1, ptr @g_snaps, i32 1)
 
@@ -881,7 +790,7 @@ inspect:
   %k1 = icmp eq i32 %kind, 1
   br i1 %k1, label %on_st, label %chk_rf
 on_st:
-  call void @mmb_free(ptr %ev)
+  call void @lml_free(ptr %ev)
   %r42_s = icmp eq i64 %rid, 42
   %gs1_s = select i1 %r42_s, i32 1, i32 %got_st
   br label %after_ev
@@ -893,7 +802,7 @@ on_rf:
   %rokp = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 6
   %gen = load i64, ptr %genp, align 8
   %rok = load i32, ptr %rokp, align 4
-  call void @mmb_free(ptr %ev)
+  call void @lml_free(ptr %ev)
   %r42_r = icmp eq i64 %rid, 42
   %g1 = icmp eq i64 %gen, 1
   %ro1 = icmp ne i32 %rok, 0
@@ -902,7 +811,7 @@ on_rf:
   %gr1_r = select i1 %rf_h, i32 1, i32 %got_rf
   br label %after_ev
 on_other:
-  call void @mmb_free(ptr %ev)
+  call void @lml_free(ptr %ev)
   br label %after_ev
 after_ev:
   %gs1 = phi i32 [ %gs1_s, %on_st ], [ %got_st, %on_rf ], [ %got_st, %on_other ]
@@ -948,46 +857,48 @@ define internal i1 @test_13_theme_cli() {
 
 define dso_local void @mainCRTStartup() {
 entry:
+  call void @lml_test_reset()
   %t1 = call i1 @test_1_runtime()
-  call void @report_test(ptr @msg_t1, i32 24, i1 %t1)
+  %t1i = zext i1 %t1 to i32
+  call void @lml_test_record(ptr @msg_t1, i32 %t1i)
   %t2 = call i1 @test_2_scroll()
-  call void @report_test(ptr @msg_t2, i32 25, i1 %t2)
+  %t2i = zext i1 %t2 to i32
+  call void @lml_test_record(ptr @msg_t2, i32 %t2i)
   %t3 = call i1 @test_3_wheel()
-  call void @report_test(ptr @msg_t3, i32 16, i1 %t3)
+  %t3i = zext i1 %t3 to i32
+  call void @lml_test_record(ptr @msg_t3, i32 %t3i)
   %t4 = call i1 @test_4_state_tooltip()
-  call void @report_test(ptr @msg_t4, i32 32, i1 %t4)
+  %t4i = zext i1 %t4 to i32
+  call void @lml_test_record(ptr @msg_t4, i32 %t4i)
   %t5 = call i1 @test_5_requests()
-  call void @report_test(ptr @msg_t5, i32 27, i1 %t5)
+  %t5i = zext i1 %t5 to i32
+  call void @lml_test_record(ptr @msg_t5, i32 %t5i)
   %t6 = call i1 @test_6_layout_popup()
-  call void @report_test(ptr @msg_t6, i32 31, i1 %t6)
+  %t6i = zext i1 %t6 to i32
+  call void @lml_test_record(ptr @msg_t6, i32 %t6i)
   %t7 = call i1 @test_7_sdf_renderer()
-  call void @report_test(ptr @msg_t7, i32 35, i1 %t7)
+  %t7i = zext i1 %t7 to i32
+  call void @lml_test_record(ptr @msg_t7, i32 %t7i)
   %t8 = call i1 @test_8_monbcon_math()
-  call void @report_test(ptr @msg_t8, i32 29, i1 %t8)
+  %t8i = zext i1 %t8 to i32
+  call void @lml_test_record(ptr @msg_t8, i32 %t8i)
   %t9 = call i1 @test_9_rsrc_icons()
-  call void @report_test(ptr @msg_t9, i32 28, i1 %t9)
+  %t9i = zext i1 %t9 to i32
+  call void @lml_test_record(ptr @msg_t9, i32 %t9i)
   %t10 = call i1 @test_10_live_hw()
-  call void @report_test(ptr @msg_t10, i32 34, i1 %t10)
+  %t10i = zext i1 %t10 to i32
+  call void @lml_test_record(ptr @msg_t10, i32 %t10i)
   %t11 = call i1 @test_11_full_render()
-  call void @report_test(ptr @msg_t11, i32 36, i1 %t11)
+  %t11i = zext i1 %t11 to i32
+  call void @lml_test_record(ptr @msg_t11, i32 %t11i)
   %t12 = call i1 @test_12_worker_thread()
-  call void @report_test(ptr @msg_t12, i32 34, i1 %t12)
+  %t12i = zext i1 %t12 to i32
+  call void @lml_test_record(ptr @msg_t12, i32 %t12i)
   %t13 = call i1 @test_13_theme_cli()
-  call void @report_test(ptr @msg_t13, i32 34, i1 %t13)
+  %t13i = zext i1 %t13 to i32
+  call void @lml_test_record(ptr @msg_t13, i32 %t13i)
 
-  %fails = load i32, ptr @g_failed, align 4
-  %all_ok = icmp eq i32 %fails, 0
-  br i1 %all_ok, label %ok, label %bad
-
-ok:
-  call void @con_write(ptr @msg_done_ok, i32 24)
-  call void @con_write(ptr @msg_nl, i32 2)
-  call void @ExitProcess(i32 0)
-  unreachable
-
-bad:
-  call void @con_write(ptr @msg_done_fail, i32 24)
-  call void @con_write(ptr @msg_nl, i32 2)
-  call void @ExitProcess(i32 1)
+  %code = call i32 @lml_test_finish()
+  call void @ExitProcess(i32 %code)
   unreachable
 }

@@ -3,9 +3,6 @@
 ; scrollbar drag, full keyboard navigation, outside-click dismissal, and
 ; lazy window/GDI teardown when hidden.
 
-target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-target triple = "x86_64-pc-windows-msvc"
-
 ; ============================================================================
 ; Shared types
 ; ============================================================================
@@ -55,13 +52,13 @@ target triple = "x86_64-pc-windows-msvc"
 @g_monitor_count = external global i32
 
 declare float @llvm.fabs.f32(float)
-declare float @mmb_fmax(float, float)
-declare float @mmb_fclamp(float, float, float)
-declare i32 @mmb_iclamp(i32, i32, i32)
-declare i32 @mmb_ceil_i32(float)
+declare float @lml_fmax(float, float)
+declare float @lml_fclamp(float, float, float)
+declare i32 @lml_iclamp(i32, i32, i32)
+declare i32 @lml_ceil_i32(float)
 declare ptr @memset(ptr, i32, i64)
-declare i32 @wstr_copy(ptr, i32, ptr)
-declare i32 @wstr_eq(ptr, ptr)
+declare i32 @lml_wstr_copy(ptr, i32, ptr)
+declare i32 @lml_wstr_eq(ptr, ptr)
 
 declare i32 @wheel_accumulate(ptr, i32)
 declare i32 @layout_rect_contains(ptr, float, float)
@@ -73,10 +70,11 @@ declare i32 @layout_hit_test(ptr, float, float, i32, i32, float, ptr)
 declare i32 @layout_slider_value(float, float, float)
 declare float @layout_scroll_for_thumb(float, ptr)
 declare float @layout_scroll_reveal_row(i32, float, float, float)
-declare i32 @layout_point_in_rect(i32, i32, ptr)
 
-declare float @desktop_system_scale()
-declare void @desktop_work_area_near_cursor(ptr)
+declare float @lml_system_scale()
+declare void @lml_work_area_near_cursor(ptr)
+declare i32 @lml_dwm_apply_window(ptr, i32, i32, i32)
+declare i32 @lml_point_in_rect(i32, i32, ptr)
 declare i32 @mouse_watcher_needs_polling()
 declare void @mouse_watcher_set_watching(i32)
 declare i64 @mouse_watcher_latest_click_id()
@@ -118,7 +116,6 @@ declare dllimport ptr @SetCapture(ptr)
 declare dllimport i32 @ReleaseCapture()
 declare dllimport i32 @TrackMouseEvent(ptr)
 declare dllimport i16 @GetKeyState(i32)
-declare dllimport i32 @DwmSetWindowAttribute(ptr, i32, ptr, i32)
 
 ; ============================================================================
 ; Popup globals (UI thread owned) & string literals
@@ -179,28 +176,11 @@ done:
   ret void
 }
 
-define internal i32 @apply_dwm_attrs(ptr %hwnd, i32 %dark_mode) minsize optsize {
-  %corner = alloca i32, align 4
-  %dark = alloca i32, align 4
-  %border = alloca i32, align 4
-  store i32 2, ptr %corner, align 4 ; DWMWCP_ROUND
-  %hr1 = call i32 @DwmSetWindowAttribute(ptr %hwnd, i32 33, ptr %corner, i32 4)
-  %rounded = icmp sge i32 %hr1, 0
-  %dval = icmp ne i32 %dark_mode, 0
-  %d32 = zext i1 %dval to i32
-  store i32 %d32, ptr %dark, align 4
-  %hr2 = call i32 @DwmSetWindowAttribute(ptr %hwnd, i32 20, ptr %dark, i32 4)
-  store i32 -2, ptr %border, align 4 ; DWMWA_COLOR_NONE = 0xFFFFFFFE
-  %hr3 = call i32 @DwmSetWindowAttribute(ptr %hwnd, i32 34, ptr %border, i32 4)
-  %r = zext i1 %rounded to i32
-  ret i32 %r
-}
-
 define internal void @popup_clamp_scroll(ptr %layout) minsize optsize {
   %msp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 9
   %ms = load float, ptr %msp, align 4
   %cur = load float, ptr @g_popup_scroll, align 4
-  %cl = call float @mmb_fclamp(float %cur, float 0.0, float %ms)
+  %cl = call float @lml_fclamp(float %cur, float 0.0, float %ms)
   store float %cl, ptr @g_popup_scroll, align 4
   ret void
 }
@@ -371,7 +351,7 @@ define internal i32 @unpack_y(i64 %lp) minsize optsize {
 
 define internal float @px_to_dip(i32 %px) minsize optsize {
   %dpi0 = load float, ptr @g_popup_dpi, align 4
-  %dpi = call float @mmb_fmax(float %dpi0, float 9.600000e+01)
+  %dpi = call float @lml_fmax(float %dpi0, float 9.600000e+01)
   %sc = fdiv float 9.600000e+01, %dpi
   %f = sitofp i32 %px to float
   %r = fmul float %f, %sc
@@ -466,12 +446,12 @@ define internal void @on_size(ptr %hwnd, i64 %lparam) minsize optsize {
   %h1 = and i64 %h0, 65535
   %w32 = trunc i64 %w0 to i32
   %h32 = trunc i64 %h1 to i32
-  %w = call i32 @mmb_iclamp(i32 %w32, i32 1, i32 10000)
-  %h = call i32 @mmb_iclamp(i32 %h32, i32 1, i32 10000)
+  %w = call i32 @lml_iclamp(i32 %w32, i32 1, i32 10000)
+  %h = call i32 @lml_iclamp(i32 %h32, i32 1, i32 10000)
   store i32 %w, ptr @g_popup_pw, align 4
   store i32 %h, ptr @g_popup_ph, align 4
   %dpi_i = call i32 @GetDpiForWindow(ptr %hwnd)
-  %dpi_c = call i32 @mmb_iclamp(i32 %dpi_i, i32 96, i32 960)
+  %dpi_c = call i32 @lml_iclamp(i32 %dpi_i, i32 96, i32 960)
   %dpi_f = sitofp i32 %dpi_c to float
   store float %dpi_f, ptr @g_popup_dpi, align 4
   call void @render_resize(i32 %w, i32 %h)
@@ -481,17 +461,17 @@ define internal void @on_size(ptr %hwnd, i64 %lparam) minsize optsize {
 define internal void @on_dpi_changed(ptr %hwnd, i64 %wparam, i64 %lparam) minsize optsize {
   %d0 = and i64 %wparam, 65535
   %d32 = trunc i64 %d0 to i32
-  %dc = call i32 @mmb_iclamp(i32 %d32, i32 96, i32 960)
+  %dc = call i32 @lml_iclamp(i32 %d32, i32 96, i32 960)
   %df = sitofp i32 %dc to float
   store float %df, ptr @g_popup_dpi, align 4
   %sc = fdiv float %df, 9.600000e+01
   %wf = fmul float 3.480000e+02, %sc
   %lh = load float, ptr @g_popup_lh, align 4
   %hf = fmul float %lh, %sc
-  %w0 = call i32 @mmb_ceil_i32(float %wf)
-  %h0 = call i32 @mmb_ceil_i32(float %hf)
-  %w = call i32 @mmb_iclamp(i32 %w0, i32 1, i32 10000)
-  %h = call i32 @mmb_iclamp(i32 %h0, i32 1, i32 10000)
+  %w0 = call i32 @lml_ceil_i32(float %wf)
+  %h0 = call i32 @lml_ceil_i32(float %hf)
+  %w = call i32 @lml_iclamp(i32 %w0, i32 1, i32 10000)
+  %h = call i32 @lml_iclamp(i32 %h0, i32 1, i32 10000)
   call void @render_resize(i32 %w, i32 %h)
 
   %sug = inttoptr i64 %lparam to ptr
@@ -555,7 +535,7 @@ do_slider:
 emit_br:
   %hi64 = zext i32 %hi to i64
   %idp = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %hi64, i32 0, i64 0
-  %cp = call i32 @wstr_copy(ptr %id_copy, i32 160, ptr %idp)
+  %cp = call i32 @lml_wstr_copy(ptr %id_copy, i32 160, ptr %idp)
   call void @app_on_brightness_changed(ptr %id_copy, i32 %val)
   br label %rep_sl
 rep_sl:
@@ -674,7 +654,7 @@ do_drag_sl:
 emit_mv:
   %pi64 = zext i32 %pi to i64
   %idp = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %pi64, i32 0, i64 0
-  %cp = call i32 @wstr_copy(ptr %id_copy, i32 160, ptr %idp)
+  %cp = call i32 @lml_wstr_copy(ptr %id_copy, i32 160, ptr %idp)
   call void @app_on_brightness_changed(ptr %id_copy, i32 %val)
   ret void
 
@@ -821,7 +801,7 @@ wheel_slider:
   br i1 %has_st, label %emit_wh, label %done
 emit_wh:
   %idp = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %hi64, i32 0, i64 0
-  %cp = call i32 @wstr_copy(ptr %id_copy, i32 160, ptr %idp)
+  %cp = call i32 @lml_wstr_copy(ptr %id_copy, i32 160, ptr %idp)
   call void @app_on_brightness_scrolled(ptr %id_copy, i32 %steps)
   ret void
 
@@ -852,7 +832,7 @@ do_scroll:
   %notches = fdiv float %df, 1.200000e+02
   %step = fmul float %notches, 4.100000e+01 ; LIST_SCROLL_PIXELS_PER_NOTCH
   %raw = fsub float %scr, %step
-  %next = call float @mmb_fclamp(float %raw, float 0.0, float %ms)
+  %next = call float @lml_fclamp(float %raw, float 0.0, float %ms)
   %diff = fsub float %next, %scr
   %adiff = call float @llvm.fabs.f32(float %diff)
   %moved = fcmp ogt float %adiff, 0x3FB99999A0000000 ; 0.1
@@ -1003,7 +983,7 @@ do_k_sl:
 
   %sfi64 = zext i32 %sfi to i64
   %idp = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %sfi64, i32 0, i64 0
-  %cp = call i32 @wstr_copy(ptr %id_copy, i32 160, ptr %idp)
+  %cp = call i32 @lml_wstr_copy(ptr %id_copy, i32 160, ptr %idp)
   switch i32 %key, label %rep_ksl [
     i32 37, label %ks_m1 ; VK_LEFT
     i32 40, label %ks_m1 ; VK_DOWN
@@ -1255,11 +1235,11 @@ set_is:
 
 set_dwm:
   %dm = load i32, ptr @g_popup_dark, align 4
-  %rnd = call i32 @apply_dwm_attrs(ptr %hwnd, i32 %dm)
+  %rnd = call i32 @lml_dwm_apply_window(ptr %hwnd, i32 %dm, i32 2, i32 -2)
   store i32 %rnd, ptr @g_popup_dwm_round, align 4
 
   %dpi_i = call i32 @GetDpiForWindow(ptr %hwnd)
-  %dpi_c = call i32 @mmb_iclamp(i32 %dpi_i, i32 96, i32 960)
+  %dpi_c = call i32 @lml_iclamp(i32 %dpi_i, i32 96, i32 960)
   %dpi_f = sitofp i32 %dpi_c to float
   store float %dpi_f, ptr @g_popup_dpi, align 4
 
@@ -1273,8 +1253,8 @@ set_dwm:
   %cb = load i32, ptr %cbp, align 4
   %cw0 = sub i32 %cr, %cl
   %ch0 = sub i32 %cb, %ct
-  %cw = call i32 @mmb_iclamp(i32 %cw0, i32 1, i32 10000)
-  %ch = call i32 @mmb_iclamp(i32 %ch0, i32 1, i32 10000)
+  %cw = call i32 @lml_iclamp(i32 %cw0, i32 1, i32 10000)
+  %ch = call i32 @lml_iclamp(i32 %ch0, i32 1, i32 10000)
   store i32 %cw, ptr @g_popup_pw, align 4
   store i32 %ch, ptr @g_popup_ph, align 4
   store float %lh, ptr @g_popup_lh, align 4
@@ -1331,19 +1311,19 @@ entry:
   store i32 %sync_all, ptr @g_popup_sync, align 4
   store i32 %refreshing, ptr @g_popup_refreshing, align 4
   store i32 %theme_changing, ptr @g_popup_theme_ch, align 4
-  %cs = call i32 @wstr_copy(ptr @g_popup_status, i32 160, ptr %status_w)
+  %cs = call i32 @lml_wstr_copy(ptr @g_popup_status, i32 160, ptr %status_w)
 
-  call void @desktop_work_area_near_cursor(ptr @g_popup_wa)
+  call void @lml_work_area_near_cursor(ptr @g_popup_wa)
   %h0 = load ptr, ptr @g_popup_hwnd, align 8
   %exists = icmp ne ptr %h0, null
   br i1 %exists, label %sc_win, label %sc_sys
 sc_win:
   %dpi0 = load float, ptr @g_popup_dpi, align 4
   %scw0 = fdiv float %dpi0, 9.600000e+01
-  %scw = call float @mmb_fmax(float %scw0, float 1.0)
+  %scw = call float @lml_fmax(float %scw0, float 1.0)
   br label %got_sc
 sc_sys:
-  %scs = call float @desktop_system_scale()
+  %scs = call float @lml_system_scale()
   br label %got_sc
 got_sc:
   %fb_sc = phi float [ %scw, %sc_win ], [ %scs, %sc_sys ]
@@ -1358,7 +1338,7 @@ create_new:
   br i1 %good, label %show_win, label %fail
 
 reuse:
-  %rnd = call i32 @apply_dwm_attrs(ptr %h0, i32 %dark_mode)
+  %rnd = call i32 @lml_dwm_apply_window(ptr %h0, i32 %dark_mode, i32 2, i32 -2)
   store i32 %rnd, ptr @g_popup_dwm_round, align 4
   call void @popup_apply_placement(ptr %pl)
   br label %show_win
@@ -1411,7 +1391,7 @@ entry:
 do_rel:
   %dpi0 = load float, ptr @g_popup_dpi, align 4
   %sc0 = fdiv float %dpi0, 9.600000e+01
-  %sc = call float @mmb_fmax(float %sc0, float 1.0)
+  %sc = call float @lml_fmax(float %sc0, float 1.0)
   %cnt = load i32, ptr @g_monitor_count, align 4
   call void @layout_popup_placement(i32 %cnt, ptr @g_popup_wa, float %sc, ptr %pl)
   call void @popup_apply_placement(ptr %pl)
@@ -1452,7 +1432,7 @@ check_pt:
 test_in:
   %x = load i32, ptr %mx, align 4
   %y = load i32, ptr %my, align 4
-  %in = call i32 @layout_point_in_rect(i32 %x, i32 %y, ptr %wrc)
+  %in = call i32 @lml_point_in_rect(i32 %x, i32 %y, ptr %wrc)
   %inside = icmp ne i32 %in, 0
   br i1 %inside, label %loop, label %outside
 
@@ -1556,7 +1536,7 @@ entry:
   %exists = icmp ne ptr %h, null
   br i1 %exists, label %upd, label %done
 upd:
-  %rnd = call i32 @apply_dwm_attrs(ptr %h, i32 %dark_mode)
+  %rnd = call i32 @lml_dwm_apply_window(ptr %h, i32 %dark_mode, i32 2, i32 -2)
   store i32 %rnd, ptr @g_popup_dwm_round, align 4
   call void @popup_invalidate()
   br label %done
@@ -1601,11 +1581,11 @@ done:
 }
 
 define dso_local void @popup_set_status(ptr %status_w) minsize optsize {
-  %eq = call i32 @wstr_eq(ptr @g_popup_status, ptr %status_w)
+  %eq = call i32 @lml_wstr_eq(ptr @g_popup_status, ptr %status_w)
   %same = icmp ne i32 %eq, 0
   br i1 %same, label %done, label %upd
 upd:
-  %cp = call i32 @wstr_copy(ptr @g_popup_status, i32 160, ptr %status_w)
+  %cp = call i32 @lml_wstr_copy(ptr @g_popup_status, i32 160, ptr %status_w)
   call void @popup_invalidate()
   br label %done
 done:

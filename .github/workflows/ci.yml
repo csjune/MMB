@@ -39,6 +39,17 @@ jobs:
           clang --version
           lld-link --version
 
+      - name: Bootstrap lml
+        shell: pwsh
+        run: |
+          $lmlDir = Join-Path $env:RUNNER_TEMP "lml"
+          git clone --depth 1 https://github.com/lml-pkg/lml.git $lmlDir
+          & (Join-Path $lmlDir "bootstrap.ps1")
+          $lmlBin = Join-Path $lmlDir "build"
+          Add-Content -Path $env:GITHUB_PATH -Value $lmlBin
+          $env:PATH = "$lmlBin;$env:PATH"
+          lml --version
+
       - name: Verify version metadata consistency
         shell: pwsh
         run: |
@@ -57,6 +68,10 @@ jobs:
             throw "PRODUCTVERSION does not match $numVer in mmb.rc"
           }
 
+          $lmlJson = Get-Content -Raw -Path lml.json | ConvertFrom-Json
+          if ($lmlJson.version -cne $ver) {
+            throw "lml.json version '$($lmlJson.version)' does not match mmb.rc ($ver)"
+          }
           $stateIr = Get-Content -Raw -Path ir/02_state_layout.ll
           if ($stateIr -notmatch '@s_mmb_ver\s*=\s*[^[]+\[[^\]]+\]\s*\[([^\]]+)\]') {
             throw "@s_mmb_ver not found in ir/02_state_layout.ll"
@@ -71,6 +86,10 @@ jobs:
             throw "@s_mmb_ver decoded to '$decoded', expected '$expectedTip'"
           }
           Write-Host "Version metadata verified: $ver"
+
+      - name: Lint LLVM IR
+        shell: pwsh
+        run: lml lint
 
       - name: Run tests
         shell: pwsh
