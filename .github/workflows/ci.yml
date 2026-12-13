@@ -112,3 +112,37 @@ jobs:
             }
             Write-Host "Zero-CRT check passed."
           }
+
+  build-linux:
+    name: Build Linux
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Install LLVM toolchain and desktop dev libs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm libgtk-3-dev libcairo2-dev libpango1.0-dev libglib2.0-dev
+
+      - name: Bootstrap lml
+        run: |
+          git clone --depth 1 https://github.com/lml-pkg/lml.git "$RUNNER_TEMP/lml"
+          (cd "$RUNNER_TEMP/lml" && sh bootstrap.sh)
+          echo "$RUNNER_TEMP/lml/build" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/lml/build/lml" --version
+
+      - name: Verify IR and lint
+        run: |
+          for f in ir/*.ll; do opt -passes=verify -disable-output "$f"; done
+          lml lint
+
+      - name: Run tests
+        run: lml test
+
+      - name: Build release
+        run: |
+          lml build
+          test -x build/mmb
+          ls -lh build/mmb

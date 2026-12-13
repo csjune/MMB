@@ -71,7 +71,7 @@ declare ptr @memset(ptr, i32, i64)
 ; MMB-specific UTF-16 helpers
 ; ============================================================================
 
-define dso_local i32 @wstr_append_u32(ptr %dst, i32 %cap, i32 %val) minsize optsize {
+define dso_local i32 @wstr_append_u32(ptr %dst, i32 %cap, i32 %val) minsize optsize nounwind {
 entry:
   %num = alloca [16 x i16], align 2
   %n = call i32 @lml_wstr_from_u32(ptr %num, i32 16, i32 %val)
@@ -80,7 +80,7 @@ entry:
 }
 
 ; Normalizes PnP IDs in place: '#' and '/' -> '\', ASCII -> uppercase.
-define dso_local void @wstr_normalize_pnp(ptr %s) minsize optsize {
+define dso_local void @wstr_normalize_pnp(ptr %s) minsize optsize nounwind {
 entry:
   br label %loop
 loop:
@@ -107,7 +107,7 @@ done:
 ; ============================================================================
 
 ; Moves current by `steps` 5% steps, snapping to the 5% grid first.
-define dso_local i32 @state_brightness_after_scroll(i32 %current, i32 %steps) minsize optsize {
+define dso_local i32 @state_brightness_after_scroll(i32 %current, i32 %steps) minsize optsize nounwind {
 entry:
   %zero = icmp eq i32 %steps, 0
   br i1 %zero, label %ret_cur, label %prep
@@ -138,7 +138,7 @@ done:
 }
 
 ; Turns raw WM_MOUSEWHEEL deltas (120 per notch) into whole steps.
-define dso_local i32 @wheel_accumulate(ptr %rem_ptr, i32 %delta) minsize optsize {
+define dso_local i32 @wheel_accumulate(ptr %rem_ptr, i32 %delta) minsize optsize nounwind {
 entry:
   %rem0 = load i32, ptr %rem_ptr, align 4
   %d_pos = icmp sgt i32 %delta, 0
@@ -160,7 +160,7 @@ entry:
 ; Monitor state operations
 ; ============================================================================
 
-define dso_local i32 @state_find_row(ptr %id_w) minsize optsize {
+define dso_local i32 @state_find_row(ptr %id_w) minsize optsize nounwind {
 entry:
   %count = load i32, ptr @g_monitor_count, align 4
   %empty = icmp sle i32 %count, 0
@@ -182,7 +182,7 @@ not_found:
   ret i32 -1
 }
 
-define dso_local i32 @state_set_row_brightness(i32 %row, i32 %value) minsize optsize {
+define dso_local i32 @state_set_row_brightness(i32 %row, i32 %value) minsize optsize nounwind {
 entry:
   %count = load i32, ptr @g_monitor_count, align 4
   %bad1 = icmp slt i32 %row, 0
@@ -206,7 +206,7 @@ no_change:
   ret i32 0
 }
 
-define dso_local void @state_replace_snapshots(i64 %gen, ptr %snaps, i32 %count_in) minsize optsize {
+define dso_local void @state_replace_snapshots(i64 %gen, ptr %snaps, i32 %count_in) minsize optsize nounwind {
 entry:
   %count = call i32 @lml_iclamp(i32 %count_in, i32 0, i32 16)
   store i64 %gen, ptr @g_generation, align 8
@@ -243,13 +243,13 @@ done:
   ret void
 }
 
-define dso_local void @state_clear() minsize optsize {
+define dso_local void @state_clear() minsize optsize nounwind {
   store i64 0, ptr @g_generation, align 8
   store i32 0, ptr @g_monitor_count, align 4
   ret void
 }
 
-define dso_local i32 @state_update_brightness(ptr %id_w, i32 %val_in, i32 %sync_all) minsize optsize {
+define dso_local i32 @state_update_brightness(ptr %id_w, i32 %val_in, i32 %sync_all) minsize optsize nounwind {
 entry:
   %val = call i32 @lml_iclamp(i32 %val_in, i32 0, i32 100)
   %is_sync = icmp ne i32 %sync_all, 0
@@ -279,7 +279,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @state_scroll_all(i32 %steps, i32 %sync_all) minsize optsize {
+define dso_local i32 @state_scroll_all(i32 %steps, i32 %sync_all) minsize optsize nounwind {
 entry:
   %count = load i32, ptr @g_monitor_count, align 4
   %empty = icmp sle i32 %count, 0
@@ -309,7 +309,7 @@ ret0:
   ret i32 0
 }
 
-define dso_local i32 @state_has_pending() minsize optsize {
+define dso_local i32 @state_has_pending() minsize optsize nounwind {
 entry:
   %count = load i32, ptr @g_monitor_count, align 4
   %empty = icmp sle i32 %count, 0
@@ -331,7 +331,7 @@ no:
   ret i32 0
 }
 
-define dso_local i32 @state_take_pending(ptr %out, i32 %max_out) minsize optsize {
+define dso_local i32 @state_take_pending(ptr %out, i32 %max_out) minsize optsize nounwind {
 entry:
   %count = load i32, ptr @g_monitor_count, align 4
   %gen = load i64, ptr @g_generation, align 8
@@ -374,7 +374,7 @@ done:
   ret i32 %out_n1
 }
 
-define dso_local void @state_restore_unsent(ptr %updates, i32 %count) minsize optsize {
+define dso_local void @state_restore_unsent(ptr %updates, i32 %count) minsize optsize nounwind {
 entry:
   %gen = load i64, ptr @g_generation, align 8
   %empty = icmp sle i32 %count, 0
@@ -418,7 +418,7 @@ done:
 }
 
 ; Reconciles apply outcomes; returns number of failed outcomes.
-define dso_local i32 @state_reconcile_apply(ptr %outcomes, i32 %count) minsize optsize {
+define dso_local i32 @state_reconcile_apply(ptr %outcomes, i32 %count) minsize optsize nounwind {
 entry:
   %gen = load i64, ptr @g_generation, align 8
   %empty = icmp sle i32 %count, 0
@@ -489,7 +489,7 @@ done:
   ret i32 %errs1
 }
 
-define dso_local void @state_rollback_reset(ptr %in_flight, i32 %count) minsize optsize {
+define dso_local void @state_rollback_reset(ptr %in_flight, i32 %count) minsize optsize nounwind {
 entry:
   ; First restore every row that still has local pending changes back to confirmed
   %mc = load i32, ptr @g_monitor_count, align 4
@@ -518,7 +518,7 @@ rest_inflight:
   ret void
 }
 
-define dso_local i32 @state_brightness_for(ptr %id_w) minsize optsize {
+define dso_local i32 @state_brightness_for(ptr %id_w) minsize optsize nounwind {
 entry:
   %row = call i32 @state_find_row(ptr %id_w)
   %found = icmp sge i32 %row, 0
@@ -536,7 +536,7 @@ def:
 ; Tray tooltip formatter (fits strictly inside NOTIFYICONDATAW::szTip[128])
 ; ============================================================================
 
-define private void @elide_name(ptr %dst, i32 %max_chars, ptr %src) minsize optsize {
+define private void @elide_name(ptr %dst, i32 %max_chars, ptr %src) minsize optsize nounwind {
 entry:
   %len = call i32 @lml_wstr_len(ptr %src)
   %fits = icmp sle i32 %len, %max_chars
@@ -557,7 +557,7 @@ copy_elide:
   ret void
 }
 
-define dso_local void @state_format_tooltip(ptr %dst128) minsize optsize {
+define dso_local void @state_format_tooltip(ptr %dst128) minsize optsize nounwind {
 entry:
   %line = alloca [64 x i16], align 2
   %elided = alloca [64 x i16], align 2
@@ -642,7 +642,7 @@ done:
 ; Popup layout, placement, hit-testing, and scroll math
 ; ============================================================================
 
-define dso_local i32 @layout_rect_contains(ptr %r, float %x, float %y) minsize optsize {
+define dso_local i32 @layout_rect_contains(ptr %r, float %x, float %y) minsize optsize nounwind {
   %lp = getelementptr %struct.RectF, ptr %r, i64 0, i32 0
   %tp = getelementptr %struct.RectF, ptr %r, i64 0, i32 1
   %rp = getelementptr %struct.RectF, ptr %r, i64 0, i32 2
@@ -662,7 +662,7 @@ define dso_local i32 @layout_rect_contains(ptr %r, float %x, float %y) minsize o
   ret i32 %res
 }
 
-define dso_local float @layout_content_height(i32 %count) minsize optsize {
+define dso_local float @layout_content_height(i32 %count) minsize optsize nounwind {
   %z = icmp sle i32 %count, 0
   br i1 %z, label %ret0, label %calc
 ret0:
@@ -676,7 +676,7 @@ calc:
   ret float %h
 }
 
-define dso_local float @layout_popup_height_for_count(i32 %count) minsize optsize {
+define dso_local float @layout_popup_height_for_count(i32 %count) minsize optsize nounwind {
   %z = icmp sle i32 %count, 0
   br i1 %z, label %empty, label %nonempty
 empty:
@@ -691,7 +691,7 @@ join:
   ret float %clamped
 }
 
-define dso_local i32 @layout_clamp_work_area(i32 %val, i32 %start, i32 %end, i32 %size) minsize optsize {
+define dso_local i32 @layout_clamp_work_area(i32 %val, i32 %start, i32 %end, i32 %size) minsize optsize nounwind {
   %minv = add i32 %start, 12
   %end_s = sub i32 %end, %size
   %maxv = sub i32 %end_s, 12
@@ -704,7 +704,7 @@ do_clamp:
   ret i32 %r
 }
 
-define dso_local void @layout_popup_placement(i32 %count, ptr %wa, float %fallback_scale, ptr %out) minsize optsize {
+define dso_local void @layout_popup_placement(i32 %count, ptr %wa, float %fallback_scale, ptr %out) minsize optsize nounwind {
 entry:
   %base_h = call float @layout_popup_height_for_count(i32 %count)
   %vp = getelementptr %struct.WorkArea, ptr %wa, i64 0, i32 5
@@ -771,7 +771,7 @@ store:
   ret void
 }
 
-define private void @set_rectf(ptr %r, float %x, float %y, float %w, float %h) minsize optsize {
+define private void @set_rectf(ptr %r, float %x, float %y, float %w, float %h) minsize optsize nounwind {
   %p0 = getelementptr %struct.RectF, ptr %r, i64 0, i32 0
   %p1 = getelementptr %struct.RectF, ptr %r, i64 0, i32 1
   %p2 = getelementptr %struct.RectF, ptr %r, i64 0, i32 2
@@ -785,7 +785,7 @@ define private void @set_rectf(ptr %r, float %x, float %y, float %w, float %h) m
   ret void
 }
 
-define dso_local void @layout_compute(float %logical_height, i32 %count, ptr %out) minsize optsize {
+define dso_local void @layout_compute(float %logical_height, i32 %count, ptr %out) minsize optsize nounwind {
   %h = call float @lml_fmax(float %logical_height, float 1.480000e+02)
   %body_h0 = fsub float %h, 7.500000e+01
   %body_h = call float @lml_fmax(float %body_h0, float 0.0)
@@ -824,7 +824,7 @@ define dso_local void @layout_compute(float %logical_height, i32 %count, ptr %ou
   ret void
 }
 
-define dso_local void @layout_row(ptr %layout, i32 %index, float %scroll, ptr %out) minsize optsize {
+define dso_local void @layout_row(ptr %layout, i32 %index, float %scroll, ptr %out) minsize optsize nounwind {
   %idx_f = sitofp i32 %index to float
   %step = fmul float %idx_f, 8.200000e+01
   %y0 = fadd float 1.000000e+01, %step
@@ -856,7 +856,7 @@ define dso_local void @layout_row(ptr %layout, i32 %index, float %scroll, ptr %o
   ret void
 }
 
-define dso_local i32 @layout_scrollbar(ptr %layout, float %scroll, ptr %out) minsize optsize {
+define dso_local i32 @layout_scrollbar(ptr %layout, float %scroll, ptr %out) minsize optsize nounwind {
 entry:
   %msp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 9
   %chp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 8
@@ -899,7 +899,7 @@ build:
 }
 
 ; Returns kind: 0=None, 1=Slider(out_index=row), 2=Button(out_index=0..2), 3=Scrollbar
-define dso_local i32 @layout_hit_test(ptr %layout, float %x, float %y, i32 %count, i32 %refreshing, float %scroll, ptr %out_index) minsize optsize {
+define dso_local i32 @layout_hit_test(ptr %layout, float %x, float %y, i32 %count, i32 %refreshing, float %scroll, ptr %out_index) minsize optsize nounwind {
 entry:
   %sbl = alloca %struct.ScrollbarLayout, align 4
   %row = alloca %struct.RowLayout, align 4
@@ -982,7 +982,7 @@ none:
   ret i32 0
 }
 
-define dso_local float @layout_slider_x(i32 %value, float %left, float %right) minsize optsize {
+define dso_local float @layout_slider_x(i32 %value, float %left, float %right) minsize optsize nounwind {
   %cl = call i32 @lml_iclamp(i32 %value, i32 0, i32 100)
   %cf = sitofp i32 %cl to float
   %t = fdiv float %cf, 1.000000e+02
@@ -993,7 +993,7 @@ define dso_local float @layout_slider_x(i32 %value, float %left, float %right) m
   ret float %r
 }
 
-define dso_local i32 @layout_slider_value(float %mx, float %left, float %right) minsize optsize {
+define dso_local i32 @layout_slider_value(float %mx, float %left, float %right) minsize optsize nounwind {
   %range = fsub float %right, %left
   %bad = fcmp ole float %range, 0.0
   br i1 %bad, label %ret0, label %calc
@@ -1009,7 +1009,7 @@ calc:
   ret i32 %cl
 }
 
-define dso_local float @layout_scroll_for_thumb(float %thumb_top, ptr %sb) minsize optsize {
+define dso_local float @layout_scroll_for_thumb(float %thumb_top, ptr %sb) minsize optsize nounwind {
   %t_top_p = getelementptr %struct.ScrollbarLayout, ptr %sb, i64 0, i32 0, i32 1
   %t_bot_p = getelementptr %struct.ScrollbarLayout, ptr %sb, i64 0, i32 0, i32 3
   %th_top_p = getelementptr %struct.ScrollbarLayout, ptr %sb, i64 0, i32 2, i32 1
@@ -1035,7 +1035,7 @@ calc:
   ret float %res
 }
 
-define dso_local float @layout_scroll_reveal_row(i32 %index, float %cur, float %body_h, float %max_scroll) minsize optsize {
+define dso_local float @layout_scroll_reveal_row(i32 %index, float %cur, float %body_h, float %max_scroll) minsize optsize nounwind {
   %if = sitofp i32 %index to float
   %rtop = fmul float %if, 8.200000e+01
   %rbot = fadd float %rtop, 7.000000e+01
@@ -1076,7 +1076,7 @@ keep:
 @g_apply_when_idle = dso_local global i32 0, align 4
 @g_worker_stalled = dso_local global i32 0, align 4
 
-define dso_local i64 @req_alloc_id() minsize optsize {
+define dso_local i64 @req_alloc_id() minsize optsize nounwind {
   %id = load i64, ptr @g_next_req_id, align 8
   %next = add i64 %id, 1
   store i64 %next, ptr @g_next_req_id, align 8
@@ -1084,7 +1084,7 @@ define dso_local i64 @req_alloc_id() minsize optsize {
 }
 
 ; Returns 1 if apply should go out now, 0 if deferred until idle.
-define dso_local i32 @req_apply_now_or_when_idle() minsize optsize {
+define dso_local i32 @req_apply_now_or_when_idle() minsize optsize nounwind {
   %stalled = load i32, ptr @g_worker_stalled, align 4
   %ref = load i32, ptr @g_refresh_in_flight, align 4
   %cnt = load i32, ptr @g_req_count, align 4
@@ -1102,7 +1102,7 @@ now:
 }
 
 ; Returns decision: 0=Send (writes req_id to out_id), 1=Coalesced, 2=Deferred(stalled)
-define dso_local i32 @req_request_refresh(ptr %out_id) minsize optsize {
+define dso_local i32 @req_request_refresh(ptr %out_id) minsize optsize nounwind {
   %stalled = load i32, ptr @g_worker_stalled, align 4
   %is_st = icmp ne i32 %stalled, 0
   br i1 %is_st, label %stalled_path, label %check_rf
@@ -1125,7 +1125,7 @@ send:
   ret i32 0
 }
 
-define dso_local void @req_track(i64 %req_id, ptr %updates, i32 %count) minsize optsize {
+define dso_local void @req_track(i64 %req_id, ptr %updates, i32 %count) minsize optsize nounwind {
 entry:
   %head = load i32, ptr @g_req_head, align 4
   %cnt = load i32, ptr @g_req_count, align 4
@@ -1162,7 +1162,7 @@ done:
 
 declare ptr @memcpy(ptr, ptr, i64)
 
-define dso_local void @req_mark_started(i64 %req_id, i64 %now_ms) minsize optsize {
+define dso_local void @req_mark_started(i64 %req_id, i64 %now_ms) minsize optsize nounwind {
 entry:
   %head = load i32, ptr @g_req_head, align 4
   %cnt = load i32, ptr @g_req_count, align 4
@@ -1192,7 +1192,7 @@ done:
 }
 
 ; Returns: 0=None, 1=Stalled(>=10s), 2=Abandon(>=30s)
-define dso_local i32 @req_check_timeout(i64 %now_ms) minsize optsize {
+define dso_local i32 @req_check_timeout(i64 %now_ms) minsize optsize nounwind {
 entry:
   %cnt = load i32, ptr @g_req_count, align 4
   %empty = icmp sle i32 %cnt, 0
@@ -1225,7 +1225,7 @@ mark_st:
 }
 
 ; Returns ms until next timeout check, or 0 if no timer needed.
-define dso_local i32 @req_next_timeout_ms(i64 %now_ms) minsize optsize {
+define dso_local i32 @req_next_timeout_ms(i64 %now_ms) minsize optsize nounwind {
 entry:
   %cnt = load i32, ptr @g_req_count, align 4
   %empty = icmp sle i32 %cnt, 0
@@ -1255,7 +1255,7 @@ diff:
 }
 
 ; Returns next follow-up refresh req_id (>0) or 0 if refresh is fully complete.
-define dso_local i64 @req_complete_refresh() minsize optsize {
+define dso_local i64 @req_complete_refresh() minsize optsize nounwind {
   %coal = load i32, ptr @g_refresh_coalesced, align 4
   %has_coal = icmp ne i32 %coal, 0
   br i1 %has_coal, label %follow, label %done
@@ -1270,7 +1270,7 @@ done:
 }
 
 ; Finishes a worker request. Returns recovery flags: bit0=need_refresh, bit1=need_apply.
-define dso_local i32 @req_finish(i64 %req_id) minsize optsize {
+define dso_local i32 @req_finish(i64 %req_id) minsize optsize nounwind {
 entry:
   %head = load i32, ptr @g_req_head, align 4
   %cnt = load i32, ptr @g_req_count, align 4
@@ -1349,7 +1349,7 @@ ret0:
 }
 
 ; Collects deduplicated updates across all in-flight requests (latest per monitor ID wins).
-define dso_local i32 @req_collect_inflight(ptr %out_updates, i32 %max_cap) minsize optsize {
+define dso_local i32 @req_collect_inflight(ptr %out_updates, i32 %max_cap) minsize optsize nounwind {
 entry:
   %head = load i32, ptr @g_req_head, align 4
   %cnt = load i32, ptr @g_req_count, align 4
@@ -1417,7 +1417,7 @@ done:
   ret i32 %out_after_slot
 }
 
-define dso_local void @req_reset() minsize optsize {
+define dso_local void @req_reset() minsize optsize nounwind {
   store i32 0, ptr @g_req_head, align 4
   store i32 0, ptr @g_req_count, align 4
   store i64 0, ptr @g_latest_refresh_id, align 8

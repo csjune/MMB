@@ -3,23 +3,35 @@
   "packages": {
     "lml/core": {
       "spec": "github:lml-pkg/lml-std@main#core",
-      "commit": "44ee1c360f088f8864d00c7fa6a11ee88844a346"
+      "commit": "b204c8f66ca51b6e77bc9657c2c73d310257abac"
     },
     "lml-ext/gfx": {
       "spec": "github:lml-pkg/lml-ext@main#gfx",
-      "commit": "7c4f6e5ad915220f62e01cd3f542ec7af75b1eb6"
-    },
-    "lml-ext/win": {
-      "spec": "github:lml-pkg/lml-ext@main#win",
-      "commit": "7c4f6e5ad915220f62e01cd3f542ec7af75b1eb6"
+      "commit": "e657f9320ffc69c1962cf906beb6508bd31d3c26"
     },
     "lml-ext/tray": {
       "spec": "github:lml-pkg/lml-ext@main#tray",
-      "commit": "7c4f6e5ad915220f62e01cd3f542ec7af75b1eb6"
+      "commit": "e657f9320ffc69c1962cf906beb6508bd31d3c26"
+    },
+    "lml/fs": {
+      "spec": "github:lml-pkg/lml-std@main#fs",
+      "commit": "b204c8f66ca51b6e77bc9657c2c73d310257abac"
+    },
+    "lml-ext/linux": {
+      "spec": "github:lml-pkg/lml-ext@main#linux",
+      "commit": "e657f9320ffc69c1962cf906beb6508bd31d3c26"
+    },
+    "lml-ext/cairo": {
+      "spec": "github:lml-pkg/lml-ext@main#cairo",
+      "commit": "e657f9320ffc69c1962cf906beb6508bd31d3c26"
+    },
+    "lml-ext/portal": {
+      "spec": "github:lml-pkg/lml-ext@main#portal",
+      "commit": "e657f9320ffc69c1962cf906beb6508bd31d3c26"
     },
     "lml/test": {
       "spec": "github:lml-pkg/lml-std@main#test",
-      "commit": "44ee1c360f088f8864d00c7fa6a11ee88844a346"
+      "commit": "b204c8f66ca51b6e77bc9657c2c73d310257abac"
     }
   }
 }

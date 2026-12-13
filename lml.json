@@ -1,44 +1,85 @@
 {
   "name": "mmb",
   "version": "0.5.0",
-  "platforms": ["windows"],
-  "subsystem": "windows",
-  "entry": "WinMainCRTStartup",
-  "rc": "mmb.rc",
-  "out": "build/mmb.exe",
+  "platforms": ["windows", "linux"],
   "sources": [
-    "ir/state_layout.ll",
-    "ir/theme_hook.ll",
-    "ir/monitors.ll",
-    "ir/render.ll",
-    "ir/popup.ll",
-    "ir/tray_main.ll"
-  ],
-  "testSources": [
-    "ir/test_runner.ll"
-  ],
-  "testExclude": [
-    "ir/tray_main.ll"
-  ],
-  "winLibs": [
-    "kernel32.lib",
-    "user32.lib",
-    "gdi32.lib",
-    "shell32.lib",
-    "advapi32.lib",
-    "dwmapi.lib",
-    "shcore.lib",
-    "dxva2.lib",
-    "ole32.lib",
-    "oleaut32.lib"
+    "ir/state_layout.ll"
   ],
   "dependencies": {
     "lml/core": "github:lml-pkg/lml-std@main#core",
     "lml-ext/gfx": "github:lml-pkg/lml-ext@main#gfx",
-    "lml-ext/win": "github:lml-pkg/lml-ext@main#win",
     "lml-ext/tray": "github:lml-pkg/lml-ext@main#tray"
   },
   "devDependencies": {
     "lml/test": "github:lml-pkg/lml-std@main#test"
+  },
+  "targets": {
+    "windows": {
+      "subsystem": "windows",
+      "entry": "WinMainCRTStartup",
+      "rc": "mmb.rc",
+      "out": "build/mmb.exe",
+      "sources": [
+        "ir/theme_hook.ll",
+        "ir/monitors.ll",
+        "ir/render.ll",
+        "ir/popup.ll",
+        "ir/tray_main.ll"
+      ],
+      "testSources": [
+        "ir/test_runner.ll"
+      ],
+      "testExclude": [
+        "ir/tray_main.ll"
+      ],
+      "winLibs": [
+        "kernel32.lib",
+        "user32.lib",
+        "gdi32.lib",
+        "shell32.lib",
+        "advapi32.lib",
+        "dwmapi.lib",
+        "shcore.lib",
+        "dxva2.lib",
+        "ole32.lib",
+        "oleaut32.lib"
+      ],
+      "dependencies": {
+        "lml-ext/win": "github:lml-pkg/lml-ext@main#win"
+      }
+    },
+    "linux": {
+      "allowCrt": true,
+      "entry": "main",
+      "out": "build/mmb",
+      "sources": [
+        "ir/platform_linux.ll",
+        "ir/monitors_linux.ll",
+        "ir/render_linux.ll",
+        "ir/popup_linux.ll",
+        "ir/tray_main_linux.ll"
+      ],
+      "testSources": [
+        "ir/test_runner_linux.ll"
+      ],
+      "testExclude": [
+        "ir/tray_main_linux.ll"
+      ],
+      "dependencies": {
+        "lml/fs": "github:lml-pkg/lml-std@main#fs",
+        "lml-ext/linux": "github:lml-pkg/lml-ext@main#linux",
+        "lml-ext/cairo": "github:lml-pkg/lml-ext@main#cairo",
+        "lml-ext/portal": "github:lml-pkg/lml-ext@main#portal"
+      },
+      "libs": [
+        "-lgtk-3",
+        "-lgdk-3",
+        "-lcairo",
+        "-lgio-2.0",
+        "-lgobject-2.0",
+        "-lglib-2.0",
+        "-lpthread"
+      ]
+    }
   }
 }
