@@ -55,7 +55,7 @@
 ; 22: accent_fg, 23: focus_ring
 %struct.Palette = type { [24 x %struct.Col] }
 
-; Software pixel canvas, DIB double-buffer, and font cache from lml/gfx
+; Software pixel canvas, DIB double-buffer, and font cache from lml-ext/gfx
 %struct.LmlCanvas = type { ptr, i32, i32, i32, i32, i32, i32, i32 }
 %struct.LmlDib = type { ptr, ptr, ptr, ptr, i32, i32 }
 %struct.LmlFontSpec = type { ptr, float, i32 }

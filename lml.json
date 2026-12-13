@@ -33,12 +33,12 @@
     "oleaut32.lib"
   ],
   "dependencies": {
-    "lml/core": "github:lml-pkg/std@main#core",
-    "lml/gfx": "github:lml-pkg/std@main#gfx",
-    "lml/win": "github:lml-pkg/std@main#win",
-    "lml/tray": "github:lml-pkg/std@main#tray"
+    "lml/core": "github:lml-pkg/lml-std@main#core",
+    "lml-ext/gfx": "github:lml-pkg/lml-ext@main#gfx",
+    "lml-ext/win": "github:lml-pkg/lml-ext@main#win",
+    "lml-ext/tray": "github:lml-pkg/lml-ext@main#tray"
   },
   "devDependencies": {
-    "lml/test": "github:lml-pkg/std@main#test"
+    "lml/test": "github:lml-pkg/lml-std@main#test"
   }
 }

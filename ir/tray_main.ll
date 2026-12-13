@@ -28,7 +28,7 @@
 
 ; Cross-thread wakeup message slot
 %struct.WakeItem = type { i32, i32, i32, i32 }
-; lml/tray state
+; lml-ext/tray state
 %struct.LmlTray = type { ptr, i32, i32, i32, i32, ptr, [128 x i16] }
 
 ; ============================================================================
@@ -74,7 +74,7 @@ declare i32 @req_finish(i64)
 declare i32 @req_collect_inflight(ptr, i32)
 declare void @req_reset()
 
-; lml/win & lml/tray
+; lml-ext/win & lml-ext/tray
 declare void @lml_enable_per_monitor_dpi()
 declare void @lml_icon_sizes(ptr, ptr)
 declare i32 @lml_theme_system_dark()
@@ -180,7 +180,7 @@ declare dllimport i32 @MessageBoxW(ptr, ptr, ptr, i32)
 @g_wake_head = internal global i32 0, align 4
 @g_wake_tail = internal global i32 0, align 4
 
-; Tray window & icon state (via lml/tray)
+; Tray window & icon state (via lml-ext/tray)
 @g_tray_hwnd = internal global ptr null, align 8
 @g_taskbar_msg = internal global i32 0, align 4
 @g_tray = internal global %struct.LmlTray zeroinitializer, align 8
@@ -310,7 +310,7 @@ done_unlock:
 }
 
 ; ============================================================================
-; Tray Host Helpers (lml/tray, Timers, Context Menu)
+; Tray Host Helpers (lml-ext/tray, Timers, Context Menu)
 ; ============================================================================
 
 define internal i32 @tray_point_is_over_icon(i32 %x, i32 %y) minsize optsize {

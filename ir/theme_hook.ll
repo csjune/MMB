@@ -1,6 +1,6 @@
 ; theme_hook.ll -- Single-instance lock wrapper, Windows theme toggle helper
 ; & watcher threads, and low-level mouse hook (outside-click + notification-area
-; wheel) with polling fallback. Common platform primitives come from lml/win.
+; wheel) with polling fallback. Common platform primitives come from lml-ext/win.
 
 %struct.Point = type { i32, i32 }
 
@@ -12,7 +12,7 @@
 ; 5 = WAKE_MONITOR_EVENT
 declare void @app_post_wake(i32, i32, i32, i32)
 
-; lml/core & lml/win imports
+; lml/core & lml-ext/win imports
 declare ptr @memset(ptr, i32, i64)
 declare i32 @lml_wstr_eq(ptr, ptr)
 declare i32 @lml_wstr_copy(ptr, i32, ptr)

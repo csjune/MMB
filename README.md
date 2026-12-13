@@ -21,7 +21,7 @@ Multi Monitor Brightness is a Windows tray app for adjusting monitor brightness 
 
 ## Build
 
-Written in pure LLVM IR (zero CRT) using [`lml`](https://github.com/lml-pkg/lml) and [`lml-pkg/std`](https://github.com/lml-pkg/std).
+Written in pure LLVM IR (zero CRT) using [`lml`](https://github.com/lml-pkg/lml), [`lml-pkg/lml-std`](https://github.com/lml-pkg/lml-std), and [`lml-pkg/lml-ext`](https://github.com/lml-pkg/lml-ext).
 
 ```powershell
 # Lint, test, and build release binary (build\mmb.exe)
