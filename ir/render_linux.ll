@@ -120,7 +120,7 @@ declare float @layout_slider_x(i32, float, float)
 ; Palette Construction (exact match to render.ll)
 ; ============================================================================
 
-define internal void @pal_set(ptr %pal, i32 %idx, i32 %rgb, float %a) minsize optsize nounwind {
+define internal void @pal_set(ptr %pal, i32 %idx, i32 %rgb, float %a) nounwind {
 entry:
   %i64 = zext i32 %idx to i64
   %cp = getelementptr %struct.Palette, ptr %pal, i64 0, i32 0, i64 %i64, i32 0
@@ -130,7 +130,7 @@ entry:
   ret void
 }
 
-define internal i32 @pal_rgb(ptr %pal, i32 %idx) minsize optsize nounwind {
+define internal i32 @pal_rgb(ptr %pal, i32 %idx) nounwind {
 entry:
   %i64 = zext i32 %idx to i64
   %cp = getelementptr %struct.Palette, ptr %pal, i64 0, i32 0, i64 %i64, i32 0
@@ -138,7 +138,7 @@ entry:
   ret i32 %v
 }
 
-define internal float @pal_a(ptr %pal, i32 %idx) minsize optsize nounwind {
+define internal float @pal_a(ptr %pal, i32 %idx) nounwind {
 entry:
   %i64 = zext i32 %idx to i64
   %ap = getelementptr %struct.Palette, ptr %pal, i64 0, i32 0, i64 %i64, i32 1
@@ -146,7 +146,7 @@ entry:
   ret float %v
 }
 
-define internal void @palette_build(ptr %pal, i32 %dark_mode, i32 %accent_rgb) minsize optsize nounwind {
+define internal void @palette_build(ptr %pal, i32 %dark_mode, i32 %accent_rgb) nounwind {
 entry:
   %is_dark = icmp ne i32 %dark_mode, 0
   %hf = select i1 %is_dark, float 0x3FED70A3E0000000, float 0x3FECCCCCC0000000
@@ -214,7 +214,7 @@ light:
 ; Helpers
 ; ============================================================================
 
-define internal void @to_px_rect(ptr %rf, float %scale, ptr %out) minsize optsize nounwind {
+define internal void @to_px_rect(ptr %rf, float %scale, ptr %out) nounwind {
 entry:
   %lp = getelementptr %struct.RectF, ptr %rf, i64 0, i32 0
   %tp = getelementptr %struct.RectF, ptr %rf, i64 0, i32 1
@@ -243,7 +243,7 @@ entry:
   ret void
 }
 
-define internal void @button_palette_indices(i32 %btn_idx, ptr %state, ptr %out_fill, ptr %out_border, ptr %out_fg) minsize optsize nounwind {
+define internal void @button_palette_indices(i32 %btn_idx, ptr %state, ptr %out_fill, ptr %out_border, ptr %out_fg) nounwind {
 entry:
   %sync_p = getelementptr %struct.RenderState, ptr %state, i64 0, i32 4
   %ref_p = getelementptr %struct.RenderState, ptr %state, i64 0, i32 5
@@ -308,7 +308,7 @@ normal_st:
   ret void
 }
 
-define internal ptr @layout_button_rect_ptr(ptr %layout, i32 %btn_idx) minsize optsize nounwind {
+define internal ptr @layout_button_rect_ptr(ptr %layout, i32 %btn_idx) nounwind {
 entry:
   %is0 = icmp eq i32 %btn_idx, 0
   br i1 %is0, label %b0, label %chk1
@@ -330,7 +330,7 @@ b2:
 ; Pass 1: SDF Shape Drawing (lml-ext/gfx)
 ; ============================================================================
 
-define internal void @draw_body_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale) minsize optsize nounwind {
+define internal void @draw_body_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale) nounwind {
 entry:
   %row = alloca %struct.RowLayout, align 4
   %sbl = alloca %struct.ScrollbarLayout, align 4
@@ -542,7 +542,7 @@ done:
   ret void
 }
 
-define internal void @draw_divider_shape(ptr %canvas, ptr %layout, ptr %pal, float %scale) minsize optsize nounwind {
+define internal void @draw_divider_shape(ptr %canvas, ptr %layout, ptr %pal, float %scale) nounwind {
 entry:
   %lp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 3, i32 0
   %tp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 3, i32 1
@@ -562,7 +562,7 @@ entry:
   ret void
 }
 
-define internal void @draw_footer_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale) minsize optsize nounwind {
+define internal void @draw_footer_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale) nounwind {
 entry:
   %fi_p = alloca i32, align 4
   %bi_p = alloca i32, align 4
@@ -639,7 +639,7 @@ done:
 ; Pass 2: PangoCairo Text & Crisp Cairo Vector Footer Icons
 ; ============================================================================
 
-define internal void @set_cr_rgb(ptr %cr, i32 %rgb) minsize optsize nounwind {
+define internal void @set_cr_rgb(ptr %cr, i32 %rgb) nounwind {
 entry:
   %r8 = lshr i32 %rgb, 16
   %rv = and i32 %r8, 255
@@ -657,7 +657,7 @@ entry:
 }
 
 ; Draws vector footer icon centered in button rect (kind: 0=Sync link, 1=Sun, 2=Moon, 3=Refresh)
-define internal void @draw_vector_icon(ptr %cr, double %cx, double %cy, double %sc, i32 %kind, i32 %rgb) minsize optsize nounwind {
+define internal void @draw_vector_icon(ptr %cr, double %cx, double %cy, double %sc, i32 %kind, i32 %rgb) nounwind {
 entry:
   call void @cairo_save(ptr %cr)
   call void @cairo_translate(ptr %cr, double %cx, double %cy)
@@ -750,7 +750,7 @@ done:
   ret void
 }
 
-define internal void @draw_body_text(ptr %cr, ptr %layout, ptr %state, ptr %pal, float %scale) minsize optsize nounwind {
+define internal void @draw_body_text(ptr %cr, ptr %layout, ptr %state, ptr %pal, float %scale) nounwind {
 entry:
   %rc = alloca %struct.Rect, align 4
   %row = alloca %struct.RowLayout, align 4
@@ -875,7 +875,7 @@ end_rows:
   ret void
 }
 
-define internal void @draw_footer_text_and_icons(ptr %cr, ptr %layout, ptr %state, ptr %pal, float %scale) minsize optsize nounwind {
+define internal void @draw_footer_text_and_icons(ptr %cr, ptr %layout, ptr %state, ptr %pal, float %scale) nounwind {
 entry:
   %rc = alloca %struct.Rect, align 4
   %fi_p = alloca i32, align 4
@@ -977,7 +977,7 @@ done:
 ; Public Renderer Entry Points
 ; ============================================================================
 
-define dso_local void @render_destroy() minsize optsize nounwind {
+define dso_local void @render_destroy() nounwind {
 entry:
   %in = load i32, ptr @g_cs_inited, align 4
   %ok = icmp ne i32 %in, 0
@@ -990,7 +990,7 @@ done:
   ret void
 }
 
-define dso_local void @render_paint_linux(ptr %target_cr, i32 %log_w_in, i32 %log_h_in, i32 %scale_in, ptr %layout, ptr %state) minsize optsize nounwind {
+define dso_local void @render_paint_linux(ptr %target_cr, i32 %log_w_in, i32 %log_h_in, i32 %scale_in, ptr %layout, ptr %state) nounwind {
 entry:
   %pal = alloca %struct.Palette, align 4
   %canvas = alloca %struct.LmlCanvas, align 8

@@ -46,25 +46,25 @@
 ; Stubs for tray_main_linux.ll callbacks (excluded from test link)
 ; ============================================================================
 
-define dso_local void @app_post_wake(i32 %k, i32 %a1, i32 %a2, i32 %a3) minsize optsize nounwind {
+define dso_local void @app_post_wake(i32 %k, i32 %a1, i32 %a2, i32 %a3) nounwind {
   ret void
 }
-define dso_local void @app_on_popup_closed() minsize optsize nounwind {
+define dso_local void @app_on_popup_closed() nounwind {
   ret void
 }
-define dso_local void @app_on_brightness_changed(ptr %id, i32 %v) minsize optsize nounwind {
+define dso_local void @app_on_brightness_changed(ptr %id, i32 %v) nounwind {
   ret void
 }
-define dso_local void @app_on_brightness_scrolled(ptr %id, i32 %s) minsize optsize nounwind {
+define dso_local void @app_on_brightness_scrolled(ptr %id, i32 %s) nounwind {
   ret void
 }
-define dso_local void @app_on_sync_changed(i32 %s) minsize optsize nounwind {
+define dso_local void @app_on_sync_changed(i32 %s) nounwind {
   ret void
 }
-define dso_local void @app_on_refresh_requested() minsize optsize nounwind {
+define dso_local void @app_on_refresh_requested() nounwind {
   ret void
 }
-define dso_local void @app_on_theme_toggle_requested() minsize optsize nounwind {
+define dso_local void @app_on_theme_toggle_requested() nounwind {
   ret void
 }
 
@@ -199,7 +199,7 @@ declare i32 @usleep(i32)
 ; Test Cases 1..12
 ; ============================================================================
 
-define internal i1 @test_1_runtime() minsize optsize nounwind {
+define internal i1 @test_1_runtime() nounwind {
 entry:
   %buf = alloca [32 x i16], align 2
   %l1 = call i32 @lml_wstr_len(ptr @w_abc)
@@ -240,7 +240,7 @@ entry:
   ret i1 %res
 }
 
-define internal i1 @test_2_scroll() minsize optsize nounwind {
+define internal i1 @test_2_scroll() nounwind {
 entry:
   %v1 = call i32 @state_brightness_after_scroll(i32 37, i32 1)
   %v2 = call i32 @state_brightness_after_scroll(i32 37, i32 -1)
@@ -268,7 +268,7 @@ entry:
   ret i1 %r
 }
 
-define internal i1 @test_3_wheel() minsize optsize nounwind {
+define internal i1 @test_3_wheel() nounwind {
 entry:
   %rem = alloca i32, align 4
   store i32 0, ptr %rem, align 4
@@ -289,7 +289,7 @@ entry:
   ret i1 %r
 }
 
-define internal i1 @test_4_state_tooltip() minsize optsize nounwind {
+define internal i1 @test_4_state_tooltip() nounwind {
 entry:
   %tip = alloca [128 x i16], align 2
   call void @state_clear()
@@ -355,7 +355,7 @@ entry:
   ret i1 %res
 }
 
-define internal i1 @test_5_requests() minsize optsize nounwind {
+define internal i1 @test_5_requests() nounwind {
 entry:
   %id1 = alloca i64, align 8
   %id2 = alloca i64, align 8
@@ -418,7 +418,7 @@ entry:
   ret i1 %r
 }
 
-define internal i1 @test_6_layout_popup() minsize optsize nounwind {
+define internal i1 @test_6_layout_popup() nounwind {
 entry:
   %layout = alloca %struct.PopupLayout, align 4
   %hidx = alloca i32, align 4
@@ -465,7 +465,7 @@ entry:
   ret i1 %r
 }
 
-define internal i1 @test_7_sdf_renderer() minsize optsize nounwind {
+define internal i1 @test_7_sdf_renderer() nounwind {
 entry:
   %c = alloca %struct.LmlCanvas, align 8
   %cr = call i32 @lml_color_to_colorref(i32 1193046)
@@ -554,7 +554,7 @@ cmp_done:
   ret i1 %res
 }
 
-define internal i1 @test_8_mon_math_edid() minsize optsize nounwind {
+define internal i1 @test_8_mon_math_edid() nounwind {
 entry:
   %edid = alloca [128 x i8], align 1
   %name = alloca [32 x i8], align 1
@@ -632,7 +632,7 @@ entry:
   ret i1 %res
 }
 
-define internal i1 @test_9_tray_icon() minsize optsize nounwind {
+define internal i1 @test_9_tray_icon() nounwind {
 entry:
   call void @platform_build_tray_icon_argb_be(i32 1, ptr @g_px_icon)
   ; Pixel (0,0) is transparent (0,0,0,0); pixel (2,2) is bezel (alpha=255, rgb=0xF5=-11)
@@ -654,7 +654,7 @@ entry:
   ret i1 %res
 }
 
-define internal i1 @test_10_live_hw() minsize optsize nounwind {
+define internal i1 @test_10_live_hw() nounwind {
 entry:
   %cnt = alloca i32, align 4
   %sb = alloca %struct.LmlByteBuf, align 8
@@ -681,7 +681,7 @@ entry:
   ret i1 %res
 }
 
-define internal i1 @test_11_full_render() minsize optsize nounwind {
+define internal i1 @test_11_full_render() nounwind {
 entry:
   %layout = alloca %struct.PopupLayout, align 4
   %rs = alloca %struct.RenderState, align 8
@@ -747,7 +747,7 @@ done_scan:
   ret i1 %res
 }
 
-define internal i1 @test_12_worker_thread() minsize optsize nounwind {
+define internal i1 @test_12_worker_thread() nounwind {
 entry:
   %disc = alloca i32, align 4
   %st = call i32 @monitor_worker_start()
@@ -813,7 +813,7 @@ fail:
 ; Console Entry Point
 ; ============================================================================
 
-define dso_local i32 @main(i32 %argc, ptr %argv) minsize optsize nounwind {
+define dso_local i32 @main(i32 %argc, ptr %argv) nounwind {
 entry:
   call void @lml_test_reset()
   %t1 = call i1 @test_1_runtime()

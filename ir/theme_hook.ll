@@ -165,12 +165,12 @@ declare dllimport i32 @RegCloseKey(ptr)
 @g_single_mutex = private global ptr null, align 8
 
 ; Returns: 1 = acquired (proceed), 0 = already running (exit 0), -1 = error
-define dso_local i32 @single_instance_acquire() minsize optsize {
+define dso_local i32 @single_instance_acquire() {
   %r = call i32 @lml_single_instance_acquire(ptr @s_mutex_name, ptr @g_single_mutex)
   ret i32 %r
 }
 
-define dso_local i32 @theme_next_dark() minsize optsize {
+define dso_local i32 @theme_next_dark() {
   %sys = call i32 @lml_theme_system_dark()
   %apps = call i32 @lml_theme_apps_dark()
   %same = icmp eq i32 %sys, %apps
@@ -179,7 +179,7 @@ define dso_local i32 @theme_next_dark() minsize optsize {
   ret i32 %r
 }
 
-define private void @broadcast_theme_to_window(ptr %hwnd) minsize optsize {
+define private void @broadcast_theme_to_window(ptr %hwnd) {
   %lp_imm = ptrtoint ptr @s_immersive to i64
   %lp_sys = ptrtoint ptr @s_sys_light to i64
   %lp_app = ptrtoint ptr @s_apps_light to i64
@@ -195,7 +195,7 @@ define private void @broadcast_theme_to_window(ptr %hwnd) minsize optsize {
   ret void
 }
 
-define private void @update_per_user_params() minsize optsize {
+define private void @update_per_user_params() {
   %mod = call ptr @GetModuleHandleW(ptr @s_user32)
   %ok = icmp ne ptr %mod, null
   br i1 %ok, label %lookup, label %done
@@ -210,7 +210,7 @@ done:
   ret void
 }
 
-define dso_local i32 @theme_apply_windows(i32 %dark_mode) minsize optsize {
+define dso_local i32 @theme_apply_windows(i32 %dark_mode) {
 entry:
   %val = alloca i32, align 4
   %prev_sys = alloca i32, align 4
@@ -268,7 +268,7 @@ fail:
 }
 
 ; Exact match of UTF-16 string against expected, allowing trailing ASCII whitespace.
-define private i32 @wstr_eq_trimmed_tail(ptr %s, ptr %expected) minsize optsize {
+define private i32 @wstr_eq_trimmed_tail(ptr %s, ptr %expected) {
 entry:
   br label %cmp_loop
 cmp_loop:
@@ -305,7 +305,7 @@ no:
 
 ; Parses Win32 command line (skipping argv[0]) for exact helper flag.
 ; Returns: 1 = dark, 0 = light, -1 = not helper mode.
-define dso_local i32 @theme_parse_helper_args(ptr %cmdline) minsize optsize {
+define dso_local i32 @theme_parse_helper_args(ptr %cmdline) {
 entry:
   %is_null = icmp eq ptr %cmdline, null
   br i1 %is_null, label %not_helper, label %skip_lead
@@ -381,7 +381,7 @@ not_helper:
 }
 
 ; Returns: -1 = not helper mode (run app), 0 = helper succeeded (exit 0), 1 = helper failed (exit 1)
-define dso_local i32 @theme_run_helper_if_requested() minsize optsize {
+define dso_local i32 @theme_run_helper_if_requested() {
 entry:
   %cmd = call ptr @GetCommandLineW()
   %mode = call i32 @theme_parse_helper_args(ptr %cmd)
@@ -402,7 +402,7 @@ normal:
 @g_theme_toggle_req = private global i32 0, align 4
 @g_theme_toggle_ready = private global i32 0, align 4
 
-define private i32 @theme_watch_thread(ptr %unused) minsize optsize {
+define private i32 @theme_watch_thread(ptr %unused) {
 entry:
   %key = alloca ptr, align 8
   %hkcu = inttoptr i64 -2147483647 to ptr
@@ -426,7 +426,7 @@ done:
   ret i32 0
 }
 
-define private i32 @theme_toggle_thread(ptr %unused) minsize optsize {
+define private i32 @theme_toggle_thread(ptr %unused) {
 entry:
   %exe = alloca [300 x i16], align 2
   %cmdline = alloca [360 x i16], align 2
@@ -494,7 +494,7 @@ report_fail:
   br label %wait_loop
 }
 
-define dso_local void @theme_start_workers() minsize optsize {
+define dso_local void @theme_start_workers() {
   call void @InitializeCriticalSection(ptr @g_theme_cs)
   call void @InitializeConditionVariable(ptr @g_theme_cv)
   %t1 = call ptr @CreateThread(ptr null, i64 0, ptr @theme_watch_thread, ptr null, i32 0, ptr null)
@@ -515,7 +515,7 @@ done:
   ret void
 }
 
-define dso_local void @theme_request_toggle() minsize optsize {
+define dso_local void @theme_request_toggle() {
 entry:
   %ready = load i32, ptr @g_theme_toggle_ready, align 4
   %ok = icmp ne i32 %ready, 0
@@ -548,7 +548,7 @@ fail_no_worker:
 @g_mouse_init_cv = private global [8 x i8] zeroinitializer, align 8
 @g_poll_prev = private global [3 x i32] zeroinitializer, align 4
 
-define private i32 @point_in_notification_area(i32 %x, i32 %y) minsize optsize {
+define private i32 @point_in_notification_area(i32 %x, i32 %y) {
 entry:
   %cls = alloca [64 x i16], align 2
   %pt = call i64 @lml_pack_point(i32 %x, i32 %y)
@@ -578,7 +578,7 @@ no:
   ret i32 0
 }
 
-define private i64 @mouse_hook_proc(i32 %code, i64 %wparam, i64 %lparam) minsize optsize {
+define private i64 @mouse_hook_proc(i32 %code, i64 %wparam, i64 %lparam) {
 entry:
   %neg = icmp slt i32 %code, 0
   br i1 %neg, label %chain, label %dispatch
@@ -652,7 +652,7 @@ chain:
   ret i64 %res
 }
 
-define private i32 @mouse_hook_thread(ptr %unused) minsize optsize {
+define private i32 @mouse_hook_thread(ptr %unused) {
 entry:
   %msg = alloca [48 x i8], align 8
   %mod = call ptr @GetModuleHandleW(ptr null)
@@ -676,7 +676,7 @@ done:
   ret i32 0
 }
 
-define dso_local void @mouse_watcher_init() minsize optsize {
+define dso_local void @mouse_watcher_init() {
 entry:
   call void @InitializeCriticalSection(ptr @g_mouse_cs)
   call void @InitializeConditionVariable(ptr @g_mouse_init_cv)
@@ -709,14 +709,14 @@ done:
   ret void
 }
 
-define dso_local i32 @mouse_watcher_needs_polling() minsize optsize {
+define dso_local i32 @mouse_watcher_needs_polling() {
   %ok = load atomic i32, ptr @g_mouse_hook_ok acquire, align 4
   %need = icmp eq i32 %ok, 0
   %r = zext i1 %need to i32
   ret i32 %r
 }
 
-define dso_local void @mouse_watcher_set_watching(i32 %watching) minsize optsize {
+define dso_local void @mouse_watcher_set_watching(i32 %watching) {
   call void @EnterCriticalSection(ptr @g_mouse_cs)
   store i32 %watching, ptr @g_mouse_watching, align 4
   ; Drain queued clicks
@@ -741,7 +741,7 @@ define dso_local void @mouse_watcher_set_watching(i32 %watching) minsize optsize
   ret void
 }
 
-define dso_local i64 @mouse_watcher_latest_click_id() minsize optsize {
+define dso_local i64 @mouse_watcher_latest_click_id() {
   call void @EnterCriticalSection(ptr @g_mouse_cs)
   %id = load i64, ptr @g_mouse_latest_id, align 8
   call void @LeaveCriticalSection(ptr @g_mouse_cs)
@@ -749,7 +749,7 @@ define dso_local i64 @mouse_watcher_latest_click_id() minsize optsize {
 }
 
 ; Pops next click into (out_id, out_x, out_y). Returns 1 if an event was returned, 0 otherwise.
-define dso_local i32 @mouse_watcher_try_recv(ptr %out_id, ptr %out_x, ptr %out_y) minsize optsize {
+define dso_local i32 @mouse_watcher_try_recv(ptr %out_id, ptr %out_x, ptr %out_y) {
 entry:
   %vks = alloca [3 x i32], align 4
   %pt = alloca %struct.Point, align 4

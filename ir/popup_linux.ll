@@ -185,7 +185,7 @@ declare i32 @g_source_remove(i32)
 ; Internal Helpers
 ; ============================================================================
 
-define internal void @kill_focus_timer() minsize optsize nounwind {
+define internal void @kill_focus_timer() nounwind {
 entry:
   %t = load i32, ptr @g_tm_focus, align 4
   %has = icmp ne i32 %t, 0
@@ -198,7 +198,7 @@ done:
   ret void
 }
 
-define internal void @popup_invalidate() minsize optsize nounwind {
+define internal void @popup_invalidate() nounwind {
 entry:
   %da = load ptr, ptr @g_popup_da, align 8
   %ok = icmp ne ptr %da, null
@@ -210,7 +210,7 @@ done:
   ret void
 }
 
-define internal void @popup_clamp_scroll(ptr %layout) minsize optsize nounwind {
+define internal void @popup_clamp_scroll(ptr %layout) nounwind {
 entry:
   %msp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 9
   %ms = load float, ptr %msp, align 4
@@ -220,7 +220,7 @@ entry:
   ret void
 }
 
-define internal i32 @popup_button_enabled(i32 %btn_idx) minsize optsize nounwind {
+define internal i32 @popup_button_enabled(i32 %btn_idx) nounwind {
 entry:
   switch i32 %btn_idx, label %yes [
     i32 0, label %yes
@@ -241,7 +241,7 @@ yes:
   ret i32 1
 }
 
-define internal void @popup_trigger_button(i32 %btn_idx) minsize optsize nounwind {
+define internal void @popup_trigger_button(i32 %btn_idx) nounwind {
 entry:
   switch i32 %btn_idx, label %done [
     i32 0, label %b0
@@ -266,7 +266,7 @@ done:
   ret void
 }
 
-define internal void @popup_update_slider_from_x(i32 %idx, float %x, ptr %layout) minsize optsize nounwind {
+define internal void @popup_update_slider_from_x(i32 %idx, float %x, ptr %layout) nounwind {
 entry:
   %row = alloca %struct.RowLayout, align 4
   %id_copy = alloca [160 x i16], align 2
@@ -292,7 +292,7 @@ done:
   ret void
 }
 
-define internal void @popup_update_scroll_from_y(float %y, ptr %layout) minsize optsize nounwind {
+define internal void @popup_update_scroll_from_y(float %y, ptr %layout) nounwind {
 entry:
   %sbl = alloca %struct.ScrollbarLayout, align 4
   %scr = load float, ptr @g_popup_scroll, align 4
@@ -327,7 +327,7 @@ done:
   ret void
 }
 
-define internal i32 @popup_build_focus_targets(ptr %out_arr) minsize optsize nounwind {
+define internal i32 @popup_build_focus_targets(ptr %out_arr) nounwind {
 entry:
   %rf = load i32, ptr @g_popup_refreshing, align 4
   %cnt = load i32, ptr @g_monitor_count, align 4
@@ -377,7 +377,7 @@ done:
   ret i32 %n_next
 }
 
-define internal void @popup_update_cursor(ptr %da, i32 %hk, i32 %hi) minsize optsize nounwind {
+define internal void @popup_update_cursor(ptr %da, i32 %hk, i32 %hi) nounwind {
 entry:
   %is_sl = icmp eq i32 %hk, 1
   %is_sb = icmp eq i32 %hk, 3
@@ -423,7 +423,7 @@ done:
   ret void
 }
 
-define internal void @popup_mark_hidden() minsize optsize nounwind {
+define internal void @popup_mark_hidden() nounwind {
 entry:
   call void @kill_focus_timer()
   store i32 0, ptr @g_popup_visible, align 4
@@ -436,7 +436,7 @@ entry:
   ret void
 }
 
-define internal void @ensure_css() minsize optsize nounwind {
+define internal void @ensure_css() nounwind {
 entry:
   %ld = load i32, ptr @g_css_loaded, align 4
   %ok = icmp ne i32 %ld, 0
@@ -459,7 +459,7 @@ done:
 ; GTK3 Signal Callbacks
 ; ============================================================================
 
-define internal i32 @on_tm_focus_lost(ptr %data) minsize optsize nounwind {
+define internal i32 @on_tm_focus_lost(ptr %data) nounwind {
 entry:
   store i32 0, ptr @g_tm_focus, align 4
   %vis = load i32, ptr @g_popup_visible, align 4
@@ -484,7 +484,7 @@ done:
   ret i32 0
 }
 
-define internal i32 @on_draw(ptr %da, ptr %cr, ptr %data) minsize optsize nounwind {
+define internal i32 @on_draw(ptr %da, ptr %cr, ptr %data) nounwind {
 entry:
   %alloc = alloca %struct.Rect, align 4
   %layout = alloca %struct.PopupLayout, align 4
@@ -567,7 +567,7 @@ done:
   ret i32 0
 }
 
-define internal i32 @on_delete(ptr %win, ptr %ev, ptr %data) minsize optsize nounwind {
+define internal i32 @on_delete(ptr %win, ptr %ev, ptr %data) nounwind {
 entry:
   call void @popup_mark_hidden()
   call void @gtk_widget_hide(ptr %win)
@@ -575,13 +575,13 @@ entry:
   ret i32 1
 }
 
-define internal i32 @on_focus_in(ptr %win, ptr %ev, ptr %data) minsize optsize nounwind {
+define internal i32 @on_focus_in(ptr %win, ptr %ev, ptr %data) nounwind {
 entry:
   call void @kill_focus_timer()
   ret i32 0
 }
 
-define internal i32 @on_focus_out(ptr %win, ptr %ev, ptr %data) minsize optsize nounwind {
+define internal i32 @on_focus_out(ptr %win, ptr %ev, ptr %data) nounwind {
 entry:
   %vis = load i32, ptr @g_popup_visible, align 4
   %ok = icmp ne i32 %vis, 0
@@ -595,7 +595,7 @@ done:
   ret i32 0
 }
 
-define internal i32 @on_leave(ptr %da, ptr %ev, ptr %data) minsize optsize nounwind {
+define internal i32 @on_leave(ptr %da, ptr %ev, ptr %data) nounwind {
 entry:
   %hk = load i32, ptr @g_popup_hov_k, align 4
   store i32 0, ptr @g_popup_hov_k, align 4
@@ -610,7 +610,7 @@ done:
   ret i32 0
 }
 
-define internal i32 @on_motion(ptr %da, ptr %ev, ptr %data) minsize optsize nounwind {
+define internal i32 @on_motion(ptr %da, ptr %ev, ptr %data) nounwind {
 entry:
   %layout = alloca %struct.PopupLayout, align 4
   %hit_idx = alloca i32, align 4
@@ -663,7 +663,7 @@ done:
   ret i32 0
 }
 
-define internal i32 @on_btn_press(ptr %da, ptr %ev, ptr %data) minsize optsize nounwind {
+define internal i32 @on_btn_press(ptr %da, ptr %ev, ptr %data) nounwind {
 entry:
   %layout = alloca %struct.PopupLayout, align 4
   %sbl = alloca %struct.ScrollbarLayout, align 4
@@ -769,7 +769,7 @@ ret0:
   ret i32 0
 }
 
-define internal i32 @on_btn_release(ptr %da, ptr %ev, ptr %data) minsize optsize nounwind {
+define internal i32 @on_btn_release(ptr %da, ptr %ev, ptr %data) nounwind {
 entry:
   %layout = alloca %struct.PopupLayout, align 4
   %hit_idx = alloca i32, align 4
@@ -819,7 +819,7 @@ ret0:
   ret i32 0
 }
 
-define internal i32 @on_scroll(ptr %da, ptr %ev, ptr %data) minsize optsize nounwind {
+define internal i32 @on_scroll(ptr %da, ptr %ev, ptr %data) nounwind {
 entry:
   %layout = alloca %struct.PopupLayout, align 4
   %sbl = alloca %struct.ScrollbarLayout, align 4
@@ -933,7 +933,7 @@ ret0:
   ret i32 0
 }
 
-define internal i32 @on_key_press(ptr %widget, ptr %ev, ptr %data) minsize optsize nounwind {
+define internal i32 @on_key_press(ptr %widget, ptr %ev, ptr %data) nounwind {
 entry:
   %targets = alloca [20 x %struct.FocusEntry], align 4
   %layout = alloca %struct.PopupLayout, align 4
@@ -1136,7 +1136,7 @@ ret0:
 ; Window Creation & Placement
 ; ============================================================================
 
-define internal i32 @popup_create_window(ptr %pl) minsize optsize nounwind {
+define internal i32 @popup_create_window(ptr %pl) nounwind {
 entry:
   call void @ensure_css()
   %win = call ptr @gtk_window_new(i32 0) ; GTK_WINDOW_TOPLEVEL
@@ -1212,7 +1212,7 @@ fail:
   ret i32 0
 }
 
-define internal void @popup_apply_placement(ptr %pl) minsize optsize nounwind {
+define internal void @popup_apply_placement(ptr %pl) nounwind {
 entry:
   %layout = alloca %struct.PopupLayout, align 4
   %win = load ptr, ptr @g_popup_win, align 8
@@ -1245,7 +1245,7 @@ done:
 ; Public PopupController API (matches popup.ll)
 ; ============================================================================
 
-define dso_local i32 @popup_is_open() minsize optsize nounwind {
+define dso_local i32 @popup_is_open() nounwind {
 entry:
   %w = load ptr, ptr @g_popup_win, align 8
   %v = load i32, ptr @g_popup_visible, align 4
@@ -1256,7 +1256,7 @@ entry:
   ret i32 %r
 }
 
-define dso_local i32 @popup_should_suppress_tray_toggle(i32 %has_hide, i64 %hide_id, i64 %latest_id) minsize optsize nounwind {
+define dso_local i32 @popup_should_suppress_tray_toggle(i32 %has_hide, i64 %hide_id, i64 %latest_id) nounwind {
 entry:
   %h = icmp ne i32 %has_hide, 0
   %eq = icmp eq i64 %hide_id, %latest_id
@@ -1266,7 +1266,7 @@ entry:
 }
 
 ; Suppresses immediate re-open if clicking the tray icon just dismissed the popup via focus-out (<250ms).
-define dso_local i32 @popup_should_toggle_on_tray_click() minsize optsize nounwind {
+define dso_local i32 @popup_should_toggle_on_tray_click() nounwind {
 entry:
   %open = call i32 @popup_is_open()
   %is_open = icmp ne i32 %open, 0
@@ -1289,7 +1289,7 @@ allow:
   ret i32 1
 }
 
-define dso_local i32 @popup_open(i32 %dark_mode, i32 %accent_rgb, i32 %sync_all, i32 %refreshing, i32 %theme_changing, ptr %status_w) minsize optsize nounwind {
+define dso_local i32 @popup_open(i32 %dark_mode, i32 %accent_rgb, i32 %sync_all, i32 %refreshing, i32 %theme_changing, ptr %status_w) nounwind {
 entry:
   %pl = alloca %struct.PopupPlacement, align 4
   store i32 %dark_mode, ptr @g_popup_dark, align 4
@@ -1334,7 +1334,7 @@ fail:
   ret i32 0
 }
 
-define dso_local void @popup_hide() minsize optsize nounwind {
+define dso_local void @popup_hide() nounwind {
 entry:
   %win = load ptr, ptr @g_popup_win, align 8
   %ok = icmp ne ptr %win, null
@@ -1348,7 +1348,7 @@ after:
   ret void
 }
 
-define dso_local void @popup_closed() minsize optsize nounwind {
+define dso_local void @popup_closed() nounwind {
 entry:
   call void @kill_focus_timer()
   ; Drop Cairo pixel buffer immediately when hidden (zero idle pixel memory)
@@ -1356,7 +1356,7 @@ entry:
   ret void
 }
 
-define dso_local void @popup_relayout() minsize optsize nounwind {
+define dso_local void @popup_relayout() nounwind {
 entry:
   %pl = alloca %struct.PopupPlacement, align 4
   %win = load ptr, ptr @g_popup_win, align 8
@@ -1371,7 +1371,7 @@ done:
   ret void
 }
 
-define dso_local void @popup_destroy_now() minsize optsize nounwind {
+define dso_local void @popup_destroy_now() nounwind {
 entry:
   call void @kill_focus_timer()
   call void @render_destroy()
@@ -1388,7 +1388,7 @@ done:
   ret void
 }
 
-define dso_local void @popup_sync_monitors() minsize optsize nounwind {
+define dso_local void @popup_sync_monitors() nounwind {
 entry:
   %layout = alloca %struct.PopupLayout, align 4
   %win = load ptr, ptr @g_popup_win, align 8
@@ -1436,7 +1436,7 @@ done:
   ret void
 }
 
-define dso_local void @popup_set_dark_mode(i32 %dark_mode, i32 %accent_rgb) minsize optsize nounwind {
+define dso_local void @popup_set_dark_mode(i32 %dark_mode, i32 %accent_rgb) nounwind {
 entry:
   store i32 %dark_mode, ptr @g_popup_dark, align 4
   store i32 %accent_rgb, ptr @g_popup_accent, align 4
@@ -1450,7 +1450,7 @@ done:
   ret void
 }
 
-define dso_local void @popup_set_refreshing(i32 %refreshing) minsize optsize nounwind {
+define dso_local void @popup_set_refreshing(i32 %refreshing) nounwind {
 entry:
   %prev = load i32, ptr @g_popup_refreshing, align 4
   %same = icmp eq i32 %prev, %refreshing
@@ -1473,7 +1473,7 @@ done:
   ret void
 }
 
-define dso_local void @popup_set_theme_changing(i32 %theme_changing) minsize optsize nounwind {
+define dso_local void @popup_set_theme_changing(i32 %theme_changing) nounwind {
 entry:
   %prev = load i32, ptr @g_popup_theme_ch, align 4
   %same = icmp eq i32 %prev, %theme_changing
@@ -1486,7 +1486,7 @@ done:
   ret void
 }
 
-define dso_local void @popup_set_status(ptr %status_w) minsize optsize nounwind {
+define dso_local void @popup_set_status(ptr %status_w) nounwind {
 entry:
   %eq = call i32 @lml_wstr_eq(ptr @g_popup_status, ptr %status_w)
   %same = icmp ne i32 %eq, 0

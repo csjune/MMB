@@ -277,7 +277,7 @@ declare dllimport i32 @SafeArrayUnaccessData(ptr)
 ; Scaling & PnP/ID helpers (exported for unit tests)
 ; ============================================================================
 
-define dso_local i32 @mon_raw_to_percent(i32 %value, i32 %min, i32 %max) minsize optsize {
+define dso_local i32 @mon_raw_to_percent(i32 %value, i32 %min, i32 %max) {
 entry:
   %bad = icmp ule i32 %max, %min
   br i1 %bad, label %ret100, label %calc
@@ -302,7 +302,7 @@ div_calc:
   ret i32 %res
 }
 
-define dso_local i32 @mon_percent_to_raw(i32 %percent, i32 %min, i32 %max) minsize optsize {
+define dso_local i32 @mon_percent_to_raw(i32 %percent, i32 %min, i32 %max) {
 entry:
   %p = call i32 @lml_iclamp(i32 %percent, i32 0, i32 100)
   %gt = icmp ugt i32 %max, %min
@@ -318,7 +318,7 @@ entry:
   ret i32 %res
 }
 
-define internal void @mon_normalize_gdi(ptr %dst, i32 %cap, ptr %src) minsize optsize {
+define internal void @mon_normalize_gdi(ptr %dst, i32 %cap, ptr %src) {
 entry:
   %n = call i32 @lml_wstr_copy(ptr %dst, i32 %cap, ptr %src)
   call void @lml_wstr_trim_inplace(ptr %dst)
@@ -339,7 +339,7 @@ done:
 }
 
 ; Extracts "DISPLAY\<hw>\<inst>" from "\\?\DISPLAY#<hw>#<inst>#{guid}"
-define dso_local i32 @mon_pnp_from_device_path(ptr %path, ptr %out_pnp, i32 %cap) minsize optsize {
+define dso_local i32 @mon_pnp_from_device_path(ptr %path, ptr %out_pnp, i32 %cap) {
 entry:
   %hw = alloca [64 x i16], align 2
   %inst = alloca [96 x i16], align 2
@@ -458,7 +458,7 @@ fail:
 }
 
 ; Strips trailing "_<digits>" from WMI InstanceName and normalizes PnP ID.
-define dso_local i32 @mon_wmi_instance_to_pnp(ptr %inst, ptr %out_pnp, i32 %cap) minsize optsize {
+define dso_local i32 @mon_wmi_instance_to_pnp(ptr %inst, ptr %out_pnp, i32 %cap) {
 entry:
   %len = call i32 @lml_wstr_copy(ptr %out_pnp, i32 %cap, ptr %inst)
   %empty = icmp sle i32 %len, 0
@@ -516,7 +516,7 @@ fail:
 ; QueryDisplayConfig Active Paths
 ; ============================================================================
 
-define internal void @active_paths_add(ptr %ap, ptr %gdi_norm, ptr %pnp_norm) minsize optsize {
+define internal void @active_paths_add(ptr %ap, ptr %gdi_norm, ptr %pnp_norm) {
 entry:
   %cntp = getelementptr %struct.ActivePaths, ptr %ap, i64 0, i32 0
   %cnt = load i32, ptr %cntp, align 4
@@ -552,7 +552,7 @@ done:
   ret void
 }
 
-define internal i32 @active_paths_query(ptr %ap) minsize optsize {
+define internal i32 @active_paths_query(ptr %ap) {
 entry:
   %path_cnt = alloca i32, align 4
   %mode_cnt = alloca i32, align 4
@@ -694,13 +694,13 @@ fail:
   ret i32 0
 }
 
-define internal i64 @mmb_max_i64(i64 %a, i64 %b) minsize optsize {
+define internal i64 @mmb_max_i64(i64 %a, i64 %b) {
   %gt = icmp ugt i64 %a, %b
   %r = select i1 %gt, i64 %a, i64 %b
   ret i64 %r
 }
 
-define internal i32 @active_paths_contains_pnp(ptr %ap, ptr %pnp) minsize optsize {
+define internal i32 @active_paths_contains_pnp(ptr %ap, ptr %pnp) {
 entry:
   %cntp = getelementptr %struct.ActivePaths, ptr %ap, i64 0, i32 0
   %cnt = load i32, ptr %cntp, align 4
@@ -723,7 +723,7 @@ no:
   ret i32 0
 }
 
-define internal i32 @wmi_list_contains_pnp(ptr %wmi_mons, i32 %wmi_count, ptr %pnp) minsize optsize {
+define internal i32 @wmi_list_contains_pnp(ptr %wmi_mons, i32 %wmi_count, ptr %pnp) {
 entry:
   %empty = icmp sle i32 %wmi_count, 0
   br i1 %empty, label %no, label %loop
@@ -744,7 +744,7 @@ no:
   ret i32 0
 }
 
-define internal i32 @active_paths_gdi_covered_by_wmi(ptr %ap, ptr %gdi_norm, ptr %wmi_mons, i32 %wmi_count) minsize optsize {
+define internal i32 @active_paths_gdi_covered_by_wmi(ptr %ap, ptr %gdi_norm, ptr %wmi_mons, i32 %wmi_count) {
 entry:
   %cntp = getelementptr %struct.ActivePaths, ptr %ap, i64 0, i32 0
   %cnt = load i32, ptr %cntp, align 4
@@ -775,7 +775,7 @@ no:
 }
 
 ; Joins all PnP IDs matching gdi_norm with '|'. Returns match count.
-define internal i32 @active_paths_collect_for_gdi(ptr %ap, ptr %gdi_norm, ptr %out_joined, i32 %cap) minsize optsize {
+define internal i32 @active_paths_collect_for_gdi(ptr %ap, ptr %gdi_norm, ptr %out_joined, i32 %cap) {
 entry:
   store i16 0, ptr %out_joined, align 2
   %cntp = getelementptr %struct.ActivePaths, ptr %ap, i64 0, i32 0
@@ -816,7 +816,7 @@ done:
 ; Pure COM WMI helpers
 ; ============================================================================
 
-define internal void @com_release(ptr %obj) minsize optsize {
+define internal void @com_release(ptr %obj) {
 entry:
   %is_null = icmp eq ptr %obj, null
   br i1 %is_null, label %done, label %rel
@@ -830,7 +830,7 @@ done:
   ret void
 }
 
-define internal i32 @variant_get_bstr(ptr %var, ptr %dst, i32 %cap) minsize optsize {
+define internal i32 @variant_get_bstr(ptr %var, ptr %dst, i32 %cap) {
 entry:
   %vt = load i16, ptr %var, align 2
   %is_bstr = icmp eq i16 %vt, 8 ; VT_BSTR
@@ -848,7 +848,7 @@ fail:
   ret i32 0
 }
 
-define internal i32 @variant_get_bool(ptr %var) minsize optsize {
+define internal i32 @variant_get_bool(ptr %var) {
 entry:
   %vt = load i16, ptr %var, align 2
   %is_bool = icmp eq i16 %vt, 11 ; VT_BOOL
@@ -863,7 +863,7 @@ no:
   ret i32 0
 }
 
-define internal i32 @variant_get_i32(ptr %var, ptr %out_val) minsize optsize {
+define internal i32 @variant_get_i32(ptr %var, ptr %out_val) {
 entry:
   %vt = load i16, ptr %var, align 2
   %p8 = getelementptr i8, ptr %var, i64 8
@@ -908,7 +908,7 @@ fail:
 }
 
 ; Reads WmiMonitorID.UserFriendlyName SAFEARRAY (VT_ARRAY|VT_I4 or VT_UI2/VT_I2)
-define internal i32 @variant_get_u16_array_str(ptr %var, ptr %dst, i32 %cap) minsize optsize {
+define internal i32 @variant_get_u16_array_str(ptr %var, ptr %dst, i32 %cap) {
 entry:
   %lb = alloca i32, align 4
   %ub = alloca i32, align 4
@@ -998,7 +998,7 @@ fail:
   ret i32 0
 }
 
-define internal i32 @wmi_connect(ptr %ns_wstr, ptr %out_svc) minsize optsize {
+define internal i32 @wmi_connect(ptr %ns_wstr, ptr %out_svc) {
 entry:
   %loc = alloca ptr, align 8
   %svc = alloca ptr, align 8
@@ -1036,7 +1036,7 @@ success:
   ret i32 0
 }
 
-define internal i32 @wmi_exec_query(ptr %svc, ptr %query_wstr, ptr %out_enum) minsize optsize {
+define internal i32 @wmi_exec_query(ptr %svc, ptr %query_wstr, ptr %out_enum) {
 entry:
   store ptr null, ptr %out_enum, align 8
   %b_wql = call ptr @SysAllocString(ptr @w_wql)
@@ -1050,7 +1050,7 @@ entry:
   ret i32 %hr
 }
 
-define internal i32 @wmi_enum_next(ptr %en, ptr %out_obj, ptr %out_hr) minsize optsize {
+define internal i32 @wmi_enum_next(ptr %en, ptr %out_obj, ptr %out_hr) {
 entry:
   %ret_cnt = alloca i32, align 4
   store i32 0, ptr %ret_cnt, align 4
@@ -1068,7 +1068,7 @@ entry:
   ret i32 %res
 }
 
-define internal i32 @wmi_obj_get(ptr %obj, ptr %prop, ptr %var) minsize optsize {
+define internal i32 @wmi_obj_get(ptr %obj, ptr %prop, ptr %var) {
 entry:
   call void @VariantInit(ptr %var)
   %vt = load ptr, ptr %obj, align 8
@@ -1078,7 +1078,7 @@ entry:
   ret i32 %hr
 }
 
-define internal ptr @wmi_pair_find(ptr %arr, i32 %cnt, ptr %key) minsize optsize {
+define internal ptr @wmi_pair_find(ptr %arr, i32 %cnt, ptr %key) {
 entry:
   %empty = icmp sle i32 %cnt, 0
   br i1 %empty, label %not_found, label %loop
@@ -1102,7 +1102,7 @@ not_found:
 
 ; Populates per-worker Win32_PnPEntity monitor name cache on first need.
 ; Only marks loaded=1 after WMI connection & query succeed so transient failures retry.
-define internal ptr @wmi_ensure_pnp_name_cache(ptr %cache_slot) minsize optsize {
+define internal ptr @wmi_ensure_pnp_name_cache(ptr %cache_slot) {
 entry:
   %svc = alloca ptr, align 8
   %en = alloca ptr, align 8
@@ -1193,7 +1193,7 @@ done:
 }
 
 ; Discovers WMI integrated panels. Returns 1 if backend succeeded (including 0 panels), 0 on error.
-define internal i32 @wmi_discover(ptr %svc_slot, ptr %pnp_cache_slot, ptr %ap, ptr %out_mons, ptr %out_count, ptr %out_warnings) minsize optsize {
+define internal i32 @wmi_discover(ptr %svc_slot, ptr %pnp_cache_slot, ptr %ap, ptr %out_mons, ptr %out_count, ptr %out_warnings) {
 entry:
   %en = alloca ptr, align 8
   %obj = alloca ptr, align 8
@@ -1518,7 +1518,7 @@ fail_ret:
 
 ; Executes WmiSetBrightness(Timeout=0, Brightness=percent) on instance_path.
 ; Returns 1 on success, 0 on failure.
-define internal i32 @wmi_set_brightness_once(ptr %svc, ptr %inst_path, i32 %percent) minsize optsize {
+define internal i32 @wmi_set_brightness_once(ptr %svc, ptr %inst_path, i32 %percent) {
 entry:
   %cls = alloca ptr, align 8
   %insig = alloca ptr, align 8
@@ -1641,7 +1641,7 @@ cleanup:
   ret i32 %res
 }
 
-define internal i32 @wmi_set_brightness(ptr %svc_slot, ptr %inst_path, i32 %percent) minsize optsize {
+define internal i32 @wmi_set_brightness(ptr %svc_slot, ptr %inst_path, i32 %percent) {
 entry:
   %svc0 = load ptr, ptr %svc_slot, align 8
   %has = icmp ne ptr %svc0, null
@@ -1676,7 +1676,7 @@ fail:
 ; DDC/CI backend (dxva2.dll)
 ; ============================================================================
 
-define internal void @ddc_destroy_handle(ptr %h_phys) minsize optsize {
+define internal void @ddc_destroy_handle(ptr %h_phys) {
 entry:
   %pm = alloca [264 x i8], align 8
   %is_null = icmp eq ptr %h_phys, null
@@ -1690,7 +1690,7 @@ done:
   ret void
 }
 
-define internal void @hw_monitors_destroy(ptr %mons, i32 %count) minsize optsize {
+define internal void @hw_monitors_destroy(ptr %mons, i32 %count) {
 entry:
   %empty = icmp sle i32 %count, 0
   br i1 %empty, label %done, label %loop
@@ -1715,7 +1715,7 @@ done:
   ret void
 }
 
-define internal i32 @ddc_enum_cb(ptr %hmon, ptr %hdc, ptr %rect, i64 %lparam) minsize optsize {
+define internal i32 @ddc_enum_cb(ptr %hmon, ptr %hdc, ptr %rect, i64 %lparam) {
 entry:
   %list = inttoptr i64 %lparam to ptr
   %cntp = getelementptr %struct.HmonList, ptr %list, i64 0, i32 0
@@ -1734,7 +1734,7 @@ done:
 }
 
 ; Thread proc & direct helper: probes one physical monitor over DDC/CI.
-define internal i32 @ddc_probe_one(ptr %probe) minsize optsize {
+define internal i32 @ddc_probe_one(ptr %probe) {
 entry:
   %min_v = alloca i32, align 4
   %cur_v = alloca i32, align 4
@@ -1904,7 +1904,7 @@ id_done:
 }
 
 ; Discovers DDC/CI monitors in parallel, skipping displays covered by WMI.
-define internal i32 @ddc_discover(ptr %ap, ptr %wmi_mons, i32 %wmi_count, ptr %out_mons, ptr %out_count, ptr %out_warnings) minsize optsize {
+define internal i32 @ddc_discover(ptr %ap, ptr %wmi_mons, i32 %wmi_count, ptr %out_mons, ptr %out_count, ptr %out_warnings) {
 entry:
   %hlist = alloca %struct.HmonList, align 8
   %mi = alloca [104 x i8], align 4
@@ -2144,7 +2144,7 @@ fail:
   ret i32 0
 }
 
-define internal i32 @ddc_set_brightness(ptr %hw_mon, i32 %percent) minsize optsize {
+define internal i32 @ddc_set_brightness(ptr %hw_mon, i32 %percent) {
 entry:
   %hp_p = getelementptr %struct.HwMonitor, ptr %hw_mon, i64 0, i32 4
   %min_p = getelementptr %struct.HwMonitor, ptr %hw_mon, i64 0, i32 5
@@ -2163,7 +2163,7 @@ entry:
 ; Combined Discovery & Parallel Apply
 ; ============================================================================
 
-define internal i32 @disc_contains_id(ptr %res, ptr %id_w) minsize optsize {
+define internal i32 @disc_contains_id(ptr %res, ptr %id_w) {
 entry:
   %cntp = getelementptr %struct.DiscoveryResult, ptr %res, i64 0, i32 0
   %cnt = load i32, ptr %cntp, align 4
@@ -2186,7 +2186,7 @@ no:
   ret i32 0
 }
 
-define internal void @disc_merge_list(ptr %res, ptr %src_mons, i32 %src_cnt) minsize optsize {
+define internal void @disc_merge_list(ptr %res, ptr %src_mons, i32 %src_cnt) {
 entry:
   %empty = icmp sle i32 %src_cnt, 0
   br i1 %empty, label %done, label %loop
@@ -2229,7 +2229,7 @@ done:
   ret void
 }
 
-define internal void @discover_all(ptr %svc_slot, ptr %pnp_cache_slot, ptr %res) minsize optsize {
+define internal void @discover_all(ptr %svc_slot, ptr %pnp_cache_slot, ptr %res) {
 entry:
   %wmi_cnt = alloca i32, align 4
   %ddc_cnt = alloca i32, align 4
@@ -2288,7 +2288,7 @@ run_backends:
 }
 
 ; Smoke test / standalone helper: discovers monitors, populates snaps, and destroys handles.
-define dso_local i32 @mon_discover_once(ptr %out_snaps, ptr %out_count) minsize optsize {
+define dso_local i32 @mon_discover_once(ptr %out_snaps, ptr %out_count) {
 entry:
   %svc = alloca ptr, align 8
   %pnp_cache = alloca ptr, align 8
@@ -2345,7 +2345,7 @@ ret_it:
 ; Worker State Refresh & Apply
 ; ============================================================================
 
-define internal void @worker_do_refresh(ptr %st, ptr %ev) minsize optsize {
+define internal void @worker_do_refresh(ptr %st, ptr %ev) {
 entry:
   %sz_res = ptrtoint ptr getelementptr (%struct.DiscoveryResult, ptr null, i64 1) to i64
   %res = call ptr @lml_alloc_zero(i64 %sz_res)
@@ -2428,7 +2428,7 @@ done_free:
   ret void
 }
 
-define internal i32 @apply_ddc_job_proc(ptr %job) minsize optsize {
+define internal i32 @apply_ddc_job_proc(ptr %job) {
 entry:
   %mp = getelementptr %struct.ApplyJob, ptr %job, i64 0, i32 0
   %rp = getelementptr %struct.ApplyJob, ptr %job, i64 0, i32 1
@@ -2447,7 +2447,7 @@ done:
   ret i32 0
 }
 
-define internal i32 @worker_find_hw(ptr %st, ptr %id_w) minsize optsize {
+define internal i32 @worker_find_hw(ptr %st, ptr %id_w) {
 entry:
   %cntp = getelementptr %struct.WorkerState, ptr %st, i64 0, i32 0
   %cnt = load i32, ptr %cntp, align 4
@@ -2471,7 +2471,7 @@ nf:
 }
 
 ; Applies updates to current worker monitors (parallelizes DDC monitors when > 1).
-define internal void @worker_do_apply(ptr %st, ptr %updates, i32 %ucnt_in, ptr %out_outcomes, ptr %out_count) minsize optsize {
+define internal void @worker_do_apply(ptr %st, ptr %updates, i32 %ucnt_in, ptr %out_outcomes, ptr %out_count) {
 entry:
   %jobs = alloca [16 x %struct.ApplyJob], align 8
   %job_idx = alloca [16 x i32], align 4
@@ -2651,7 +2651,7 @@ done:
 ; Background Monitor Worker Thread & Queue API
 ; ============================================================================
 
-define internal void @worker_push_event(ptr %w, ptr %ev) minsize optsize {
+define internal void @worker_push_event(ptr %w, ptr %ev) {
 entry:
   %cs = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 0
   call void @EnterCriticalSection(ptr %cs)
@@ -2692,7 +2692,7 @@ enqueue:
 
 ; Frees any remaining queued cmds/events, deletes CS, and frees MonitorWorker.
 ; Called exactly once by whichever side (worker or UI stop) acquires the lock second.
-define internal void @worker_destroy_and_free(ptr %w) minsize optsize {
+define internal void @worker_destroy_and_free(ptr %w) {
 entry:
   %chp = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 4
   %ctp = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 5
@@ -2736,7 +2736,7 @@ del_cs:
   ret void
 }
 
-define internal i32 @monitor_worker_thread(ptr %w) minsize optsize {
+define internal i32 @monitor_worker_thread(ptr %w) {
 entry:
   %co = call i32 @CoInitializeEx(ptr null, i32 0) ; COINIT_MULTITHREADED
   %sz_st = ptrtoint ptr getelementptr (%struct.WorkerState, ptr null, i64 1) to i64
@@ -2883,7 +2883,7 @@ ret0:
   ret i32 0
 }
 
-define internal i32 @worker_push_cmd(i32 %kind, i64 %req_id, ptr %updates, i32 %ucnt_in) minsize optsize {
+define internal i32 @worker_push_cmd(i32 %kind, i64 %req_id, ptr %updates, i32 %ucnt_in) {
 entry:
   %w = load ptr, ptr @g_active_worker, align 8
   %no_w = icmp eq ptr %w, null
@@ -2947,7 +2947,7 @@ fail:
   ret i32 0
 }
 
-define dso_local i32 @monitor_worker_start() minsize optsize {
+define dso_local i32 @monitor_worker_start() {
 entry:
   %sz_w = ptrtoint ptr getelementptr (%struct.MonitorWorker, ptr null, i64 1) to i64
   %w = call ptr @lml_alloc_zero(i64 %sz_w)
@@ -2969,7 +2969,7 @@ bad:
   ret i32 0
 }
 
-define dso_local void @monitor_worker_stop() minsize optsize {
+define dso_local void @monitor_worker_stop() {
 entry:
   %w = load ptr, ptr @g_active_worker, align 8
   %no_w = icmp eq ptr %w, null
@@ -2994,31 +2994,31 @@ done:
   ret void
 }
 
-define dso_local i32 @monitor_worker_restart() minsize optsize {
+define dso_local i32 @monitor_worker_restart() {
 entry:
   call void @monitor_worker_stop()
   %r = call i32 @monitor_worker_start()
   ret i32 %r
 }
 
-define dso_local i32 @monitor_worker_send_refresh(i64 %req_id) minsize optsize {
+define dso_local i32 @monitor_worker_send_refresh(i64 %req_id) {
   %r = call i32 @worker_push_cmd(i32 1, i64 %req_id, ptr null, i32 0)
   ret i32 %r
 }
 
-define dso_local i32 @monitor_worker_send_apply(i64 %req_id, ptr %updates, i32 %count) minsize optsize {
+define dso_local i32 @monitor_worker_send_apply(i64 %req_id, ptr %updates, i32 %count) {
   %r = call i32 @worker_push_cmd(i32 2, i64 %req_id, ptr %updates, i32 %count)
   ret i32 %r
 }
 
-define dso_local i32 @monitor_worker_send_apply_then_refresh(i64 %req_id, ptr %updates, i32 %count) minsize optsize {
+define dso_local i32 @monitor_worker_send_apply_then_refresh(i64 %req_id, ptr %updates, i32 %count) {
   %r = call i32 @worker_push_cmd(i32 3, i64 %req_id, ptr %updates, i32 %count)
   ret i32 %r
 }
 
 ; Pops one MonitorEvent* from the active worker queue (caller frees via mmb_free).
 ; Sets *out_disconnected = 1 if worker thread exited and queue is empty.
-define dso_local ptr @monitor_worker_try_recv(ptr %out_disconnected) minsize optsize {
+define dso_local ptr @monitor_worker_try_recv(ptr %out_disconnected) {
 entry:
   store i32 0, ptr %out_disconnected, align 4
   %w = load ptr, ptr @g_active_worker, align 8

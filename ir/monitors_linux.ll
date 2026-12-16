@@ -214,7 +214,7 @@ declare void @g_variant_unref(ptr)
 ; Portable Math & EDID Helpers (exported for unit tests)
 ; ============================================================================
 
-define dso_local i32 @mon_raw_to_percent(i32 %cur, i32 %min, i32 %max) minsize optsize nounwind {
+define dso_local i32 @mon_raw_to_percent(i32 %cur, i32 %min, i32 %max) nounwind {
 entry:
   %le = icmp ule i32 %max, %min
   br i1 %le, label %deg, label %calc
@@ -241,7 +241,7 @@ calc:
   ret i32 %cl
 }
 
-define dso_local i32 @mon_percent_to_raw(i32 %pct_in, i32 %min, i32 %max) minsize optsize nounwind {
+define dso_local i32 @mon_percent_to_raw(i32 %pct_in, i32 %min, i32 %max) nounwind {
 entry:
   %le = icmp ule i32 %max, %min
   br i1 %le, label %deg, label %calc
@@ -263,7 +263,7 @@ calc:
 
 ; Extracts ASCII monitor name from EDID 1.3/1.4 descriptor tag 0xFC.
 ; Returns length written (>0) or 0 if not present / invalid EDID.
-define dso_local i32 @mon_edid_extract_name(ptr %edid, i32 %len, ptr %out_u8, i32 %out_cap) minsize optsize nounwind {
+define dso_local i32 @mon_edid_extract_name(ptr %edid, i32 %len, ptr %out_u8, i32 %out_cap) nounwind {
 entry:
   %ok1 = icmp ne ptr %edid, null
   %ok2 = icmp sge i32 %len, 128
@@ -404,7 +404,7 @@ ret0:
 ; Internal String / Parsing / Bus Helpers
 ; ============================================================================
 
-define internal i32 @str_contains(ptr %hay, ptr %ndl) minsize optsize nounwind {
+define internal i32 @str_contains(ptr %hay, ptr %ndl) nounwind {
 entry:
   %h0 = load i8, ptr %hay, align 1
   %n0 = load i8, ptr %ndl, align 1
@@ -441,7 +441,7 @@ no:
   ret i32 0
 }
 
-define internal i32 @read_sysfs_i32(ptr %path, ptr %out_val) minsize optsize nounwind {
+define internal i32 @read_sysfs_i32(ptr %path, ptr %out_val) nounwind {
 entry:
   %buf = alloca %struct.LmlByteBuf, align 8
   %err = alloca i32, align 4
@@ -508,14 +508,14 @@ ret0:
   ret i32 0
 }
 
-define internal void @set_wstr_from_u8(ptr %dst_w, i32 %dst_cap, ptr %src_u8) minsize optsize nounwind {
+define internal void @set_wstr_from_u8(ptr %dst_w, i32 %dst_cap, ptr %src_u8) nounwind {
 entry:
   %slen = call i32 @lml_str_len(ptr %src_u8)
   %n = call i32 @lml_utf8_to_utf16_buf(ptr %src_u8, i32 %slen, ptr %dst_w, i32 %dst_cap)
   ret void
 }
 
-define internal ptr @ensure_bus(ptr %slot, i32 %bus_type) minsize optsize nounwind {
+define internal ptr @ensure_bus(ptr %slot, i32 %bus_type) nounwind {
 entry:
   %c = load ptr, ptr %slot, align 8
   %has = icmp ne ptr %c, null
@@ -529,7 +529,7 @@ ret_c:
 }
 
 ; Unwraps any nested GVariant 'v' containers; returns a newly ref'd inner variant or null.
-define internal ptr @unwrap_variant_owned(ptr %v_in) minsize optsize nounwind {
+define internal ptr @unwrap_variant_owned(ptr %v_in) nounwind {
 entry:
   br label %loop
 loop:
@@ -559,7 +559,7 @@ ret_null:
 ; ============================================================================
 
 ; Returns 1 if org.kde.ScreenBrightness responded (even if 0 displays), 0 if unavailable.
-define internal i32 @kde_discover(ptr %sess_slot, ptr %res) minsize optsize nounwind {
+define internal i32 @kde_discover(ptr %sess_slot, ptr %res) nounwind {
 entry:
   %args = alloca [2 x ptr], align 8
   %arg1 = alloca [1 x ptr], align 8
@@ -746,7 +746,7 @@ ret0:
   ret i32 0
 }
 
-define internal i32 @kde_apply_one(ptr %sess_slot, ptr %hw, i32 %pct) minsize optsize nounwind {
+define internal i32 @kde_apply_one(ptr %sess_slot, ptr %hw, i32 %pct) nounwind {
 entry:
   %args = alloca [2 x ptr], align 8
   %conn = call ptr @ensure_bus(ptr %sess_slot, i32 2)
@@ -778,7 +778,7 @@ ret0:
 ; Backend 2: Linux Sysfs Backlight (/sys/class/backlight/* + logind)
 ; ============================================================================
 
-define internal i32 @backlight_discover(ptr %res) minsize optsize nounwind {
+define internal i32 @backlight_discover(ptr %res) nounwind {
 entry:
   %pbuf = alloca [256 x i8], align 1
   %id_u8 = alloca [160 x i8], align 1
@@ -870,7 +870,7 @@ ret0:
   ret i32 0
 }
 
-define internal i32 @backlight_apply_one(ptr %sys_slot, ptr %hw, i32 %pct) minsize optsize nounwind {
+define internal i32 @backlight_apply_one(ptr %sys_slot, ptr %hw, i32 %pct) nounwind {
 entry:
   %args = alloca [3 x ptr], align 8
   %nbuf = alloca %struct.LmlByteBuf, align 8
@@ -930,7 +930,7 @@ ret0:
 ; Backend 3: Direct Linux DDC/CI over /dev/i2c-* (VCP 0x10 Luminance)
 ; ============================================================================
 
-define internal i32 @ddc_i2c_get_vcp10(i32 %fd, ptr %out_cur, ptr %out_max) minsize optsize nounwind {
+define internal i32 @ddc_i2c_get_vcp10(i32 %fd, ptr %out_cur, ptr %out_max) nounwind {
 entry:
   %req = alloca [5 x i8], align 1
   %rsp = alloca [12 x i8], align 1
@@ -1016,7 +1016,7 @@ ret0:
   ret i32 0
 }
 
-define internal i32 @ddc_i2c_set_vcp10(ptr %dev_path, i32 %raw) minsize optsize nounwind {
+define internal i32 @ddc_i2c_set_vcp10(ptr %dev_path, i32 %raw) nounwind {
 entry:
   %pkt = alloca [7 x i8], align 1
   %fd = call i32 (ptr, i32, ...) @open(ptr %dev_path, i32 524290) ; O_RDWR | O_CLOEXEC
@@ -1074,7 +1074,7 @@ ret0:
   ret i32 0
 }
 
-define internal i32 @ddc_discover(ptr %res) minsize optsize nounwind {
+define internal i32 @ddc_discover(ptr %res) nounwind {
 entry:
   %nbuf = alloca %struct.LmlByteBuf, align 8
   %err = alloca i32, align 4
@@ -1234,7 +1234,7 @@ ret0:
 ; Unified Discovery & Apply
 ; ============================================================================
 
-define internal void @discover_all(ptr %sess_slot, ptr %res) minsize optsize nounwind {
+define internal void @discover_all(ptr %sess_slot, ptr %res) nounwind {
 entry:
   %sz_res = ptrtoint ptr getelementptr (%struct.DiscoveryResult, ptr null, i64 1) to i64
   %z0 = call ptr @memset(ptr %res, i32 0, i64 %sz_res)
@@ -1263,7 +1263,7 @@ mark_ok:
   ret void
 }
 
-define dso_local i32 @mon_discover_once(ptr %out_snaps, ptr %out_count) minsize optsize nounwind {
+define dso_local i32 @mon_discover_once(ptr %out_snaps, ptr %out_count) nounwind {
 entry:
   %sess = alloca ptr, align 8
   store ptr null, ptr %sess, align 8
@@ -1309,7 +1309,7 @@ ret_ok:
   ret i32 %any_ok
 }
 
-define internal void @worker_do_refresh(ptr %st, ptr %ev) minsize optsize nounwind {
+define internal void @worker_do_refresh(ptr %st, ptr %ev) nounwind {
 entry:
   %sz_res = ptrtoint ptr getelementptr (%struct.DiscoveryResult, ptr null, i64 1) to i64
   %res = call ptr @lml_alloc_zero(i64 %sz_res)
@@ -1376,7 +1376,7 @@ done:
   ret void
 }
 
-define internal ptr @worker_find_mon(ptr %st, ptr %id_w) minsize optsize nounwind {
+define internal ptr @worker_find_mon(ptr %st, ptr %id_w) nounwind {
 entry:
   %cntp = getelementptr %struct.WorkerState, ptr %st, i64 0, i32 0
   %cnt = load i32, ptr %cntp, align 4
@@ -1400,7 +1400,7 @@ not_found:
   ret ptr null
 }
 
-define internal void @worker_do_apply(ptr %st, ptr %updates, i32 %ucnt, ptr %out_outcomes, ptr %out_count) minsize optsize nounwind {
+define internal void @worker_do_apply(ptr %st, ptr %updates, i32 %ucnt, ptr %out_outcomes, ptr %out_count) nounwind {
 entry:
   store i32 0, ptr %out_count, align 4
   %has = icmp sgt i32 %ucnt, 0
@@ -1505,7 +1505,7 @@ done:
 ; Background Monitor Worker Thread & Queue API (POSIX pthread)
 ; ============================================================================
 
-define internal void @worker_push_event(ptr %w, ptr %ev) minsize optsize nounwind {
+define internal void @worker_push_event(ptr %w, ptr %ev) nounwind {
 entry:
   %mtx = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 0
   %lk = call i32 @pthread_mutex_lock(ptr %mtx)
@@ -1544,7 +1544,7 @@ enqueue:
   ret void
 }
 
-define internal void @worker_destroy_and_free(ptr %w) minsize optsize nounwind {
+define internal void @worker_destroy_and_free(ptr %w) nounwind {
 entry:
   %chp = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 4
   %ctp = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 5
@@ -1590,7 +1590,7 @@ del_sync:
   ret void
 }
 
-define internal ptr @monitor_worker_thread(ptr %w) minsize optsize nounwind {
+define internal ptr @monitor_worker_thread(ptr %w) nounwind {
 entry:
   %sz_st = ptrtoint ptr getelementptr (%struct.WorkerState, ptr null, i64 1) to i64
   %st = call ptr @lml_alloc_zero(i64 %sz_st)
@@ -1733,7 +1733,7 @@ ret_null:
   ret ptr null
 }
 
-define internal i32 @worker_push_cmd(i32 %kind, i64 %req_id, ptr %updates, i32 %ucnt_in) minsize optsize nounwind {
+define internal i32 @worker_push_cmd(i32 %kind, i64 %req_id, ptr %updates, i32 %ucnt_in) nounwind {
 entry:
   %w = load ptr, ptr @g_active_worker, align 8
   %no_w = icmp eq ptr %w, null
@@ -1797,7 +1797,7 @@ fail:
   ret i32 0
 }
 
-define dso_local i32 @monitor_worker_start() minsize optsize nounwind {
+define dso_local i32 @monitor_worker_start() nounwind {
 entry:
   %tid = alloca i64, align 8
   %sz_w = ptrtoint ptr getelementptr (%struct.MonitorWorker, ptr null, i64 1) to i64
@@ -1823,7 +1823,7 @@ bad:
   ret i32 0
 }
 
-define dso_local void @monitor_worker_stop() minsize optsize nounwind {
+define dso_local void @monitor_worker_stop() nounwind {
 entry:
   %w = load ptr, ptr @g_active_worker, align 8
   %no_w = icmp eq ptr %w, null
@@ -1848,32 +1848,32 @@ done:
   ret void
 }
 
-define dso_local i32 @monitor_worker_restart() minsize optsize nounwind {
+define dso_local i32 @monitor_worker_restart() nounwind {
 entry:
   call void @monitor_worker_stop()
   %r = call i32 @monitor_worker_start()
   ret i32 %r
 }
 
-define dso_local i32 @monitor_worker_send_refresh(i64 %req_id) minsize optsize nounwind {
+define dso_local i32 @monitor_worker_send_refresh(i64 %req_id) nounwind {
 entry:
   %r = call i32 @worker_push_cmd(i32 1, i64 %req_id, ptr null, i32 0)
   ret i32 %r
 }
 
-define dso_local i32 @monitor_worker_send_apply(i64 %req_id, ptr %updates, i32 %count) minsize optsize nounwind {
+define dso_local i32 @monitor_worker_send_apply(i64 %req_id, ptr %updates, i32 %count) nounwind {
 entry:
   %r = call i32 @worker_push_cmd(i32 2, i64 %req_id, ptr %updates, i32 %count)
   ret i32 %r
 }
 
-define dso_local i32 @monitor_worker_send_apply_then_refresh(i64 %req_id, ptr %updates, i32 %count) minsize optsize nounwind {
+define dso_local i32 @monitor_worker_send_apply_then_refresh(i64 %req_id, ptr %updates, i32 %count) nounwind {
 entry:
   %r = call i32 @worker_push_cmd(i32 3, i64 %req_id, ptr %updates, i32 %count)
   ret i32 %r
 }
 
-define dso_local ptr @monitor_worker_try_recv(ptr %out_disconnected) minsize optsize nounwind {
+define dso_local ptr @monitor_worker_try_recv(ptr %out_disconnected) nounwind {
 entry:
   store i32 0, ptr %out_disconnected, align 4
   %w = load ptr, ptr @g_active_worker, align 8

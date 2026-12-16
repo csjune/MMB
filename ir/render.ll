@@ -130,7 +130,7 @@ declare dllimport i32 @DrawTextW(ptr, ptr, i32, ptr, i32)
 ; Palette construction
 ; ============================================================================
 
-define internal void @pal_set(ptr %pal, i32 %idx, i32 %rgb, float %a) minsize optsize {
+define internal void @pal_set(ptr %pal, i32 %idx, i32 %rgb, float %a) {
   %i64 = zext i32 %idx to i64
   %cp = getelementptr %struct.Palette, ptr %pal, i64 0, i32 0, i64 %i64, i32 0
   %ap = getelementptr %struct.Palette, ptr %pal, i64 0, i32 0, i64 %i64, i32 1
@@ -139,21 +139,21 @@ define internal void @pal_set(ptr %pal, i32 %idx, i32 %rgb, float %a) minsize op
   ret void
 }
 
-define internal i32 @pal_rgb(ptr %pal, i32 %idx) minsize optsize {
+define internal i32 @pal_rgb(ptr %pal, i32 %idx) {
   %i64 = zext i32 %idx to i64
   %cp = getelementptr %struct.Palette, ptr %pal, i64 0, i32 0, i64 %i64, i32 0
   %v = load i32, ptr %cp, align 4
   ret i32 %v
 }
 
-define internal float @pal_a(ptr %pal, i32 %idx) minsize optsize {
+define internal float @pal_a(ptr %pal, i32 %idx) {
   %i64 = zext i32 %idx to i64
   %ap = getelementptr %struct.Palette, ptr %pal, i64 0, i32 0, i64 %i64, i32 1
   %v = load float, ptr %ap, align 4
   ret float %v
 }
 
-define internal void @palette_build(ptr %pal, i32 %dark_mode, i32 %accent_rgb) minsize optsize {
+define internal void @palette_build(ptr %pal, i32 %dark_mode, i32 %accent_rgb) {
 entry:
   %is_dark = icmp ne i32 %dark_mode, 0
   %hf = select i1 %is_dark, float 0x3FED70A3E0000000, float 0x3FECCCCCC0000000 ; 0.92 vs 0.90
@@ -222,7 +222,7 @@ light:
 ; Text helpers (ClearType DrawTextW)
 ; ============================================================================
 
-define internal void @to_win32_rect(ptr %rf, float %scale, ptr %out) minsize optsize {
+define internal void @to_win32_rect(ptr %rf, float %scale, ptr %out) {
   %lp = getelementptr %struct.RectF, ptr %rf, i64 0, i32 0
   %tp = getelementptr %struct.RectF, ptr %rf, i64 0, i32 1
   %rp = getelementptr %struct.RectF, ptr %rf, i64 0, i32 2
@@ -250,7 +250,7 @@ define internal void @to_win32_rect(ptr %rf, float %scale, ptr %out) minsize opt
   ret void
 }
 
-define internal void @draw_text_line(ptr %dc, ptr %wstr, i32 %len, ptr %rc, i32 %rgb, i32 %flags) minsize optsize {
+define internal void @draw_text_line(ptr %dc, ptr %wstr, i32 %len, ptr %rc, i32 %rgb, i32 %flags) {
 entry:
   %has_len = icmp sgt i32 %len, 0
   %lp = getelementptr %struct.Rect, ptr %rc, i64 0, i32 0
@@ -275,7 +275,7 @@ done:
   ret void
 }
 
-define internal void @draw_text_centered_wrap(ptr %dc, ptr %wstr, i32 %len, ptr %rc, i32 %rgb) minsize optsize {
+define internal void @draw_text_centered_wrap(ptr %dc, ptr %wstr, i32 %len, ptr %rc, i32 %rgb) {
 entry:
   %meas = alloca %struct.Rect, align 4
   %tgt = alloca %struct.Rect, align 4
@@ -330,7 +330,7 @@ done:
 ; ============================================================================
 
 ; Resolves button (idx: 0=Sync, 1=Theme, 2=Refresh) palette indices into out[0..2] (fill, border, fg)
-define internal void @button_palette_indices(i32 %btn_idx, ptr %state, ptr %out_fill, ptr %out_border, ptr %out_fg) minsize optsize {
+define internal void @button_palette_indices(i32 %btn_idx, ptr %state, ptr %out_fill, ptr %out_border, ptr %out_fg) {
 entry:
   %sync_p = getelementptr %struct.RenderState, ptr %state, i64 0, i32 4
   %ref_p = getelementptr %struct.RenderState, ptr %state, i64 0, i32 5
@@ -401,7 +401,7 @@ normal_st:
 ; Pass 1: Shape Drawing
 ; ============================================================================
 
-define internal void @draw_body_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale) minsize optsize {
+define internal void @draw_body_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale) {
 entry:
   %row = alloca %struct.RowLayout, align 4
   %sbl = alloca %struct.ScrollbarLayout, align 4
@@ -622,7 +622,7 @@ done:
   ret void
 }
 
-define internal void @draw_divider_shape(ptr %canvas, ptr %layout, ptr %pal, float %scale) minsize optsize {
+define internal void @draw_divider_shape(ptr %canvas, ptr %layout, ptr %pal, float %scale) {
   %lp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 3, i32 0
   %tp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 3, i32 1
   %rp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 3, i32 2
@@ -641,7 +641,7 @@ define internal void @draw_divider_shape(ptr %canvas, ptr %layout, ptr %pal, flo
   ret void
 }
 
-define internal ptr @layout_button_rect_ptr(ptr %layout, i32 %btn_idx) minsize optsize {
+define internal ptr @layout_button_rect_ptr(ptr %layout, i32 %btn_idx) {
 entry:
   %is0 = icmp eq i32 %btn_idx, 0
   br i1 %is0, label %b0, label %chk1
@@ -659,7 +659,7 @@ b2:
   ret ptr %p2
 }
 
-define internal void @draw_footer_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale) minsize optsize {
+define internal void @draw_footer_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale) {
 entry:
   %fi_p = alloca i32, align 4
   %bi_p = alloca i32, align 4
@@ -732,7 +732,7 @@ done:
   ret void
 }
 
-define internal void @draw_window_border(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale) minsize optsize {
+define internal void @draw_window_border(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale) {
   %wp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 0
   %hp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 1
   %w = load float, ptr %wp, align 4
@@ -759,7 +759,7 @@ define internal void @draw_window_border(ptr %canvas, ptr %layout, ptr %state, p
 ; Pass 2: ClearType Text Drawing
 ; ============================================================================
 
-define internal void @draw_body_text(ptr %dc, ptr %fbody, ptr %layout, ptr %state, ptr %pal, float %scale) minsize optsize {
+define internal void @draw_body_text(ptr %dc, ptr %fbody, ptr %layout, ptr %state, ptr %pal, float %scale) {
 entry:
   %rc = alloca %struct.Rect, align 4
   %row = alloca %struct.RowLayout, align 4
@@ -858,7 +858,7 @@ restore_font:
   ret void
 }
 
-define internal void @draw_footer_text(ptr %dc, ptr %fst, ptr %ficon, ptr %layout, ptr %state, ptr %pal, float %scale) minsize optsize {
+define internal void @draw_footer_text(ptr %dc, ptr %fst, ptr %ficon, ptr %layout, ptr %state, ptr %pal, float %scale) {
 entry:
   %rc = alloca %struct.Rect, align 4
   %grf = alloca %struct.RectF, align 4
@@ -952,13 +952,13 @@ end_icons:
 ; Public Renderer Entry Points
 ; ============================================================================
 
-define dso_local void @render_destroy() minsize optsize {
+define dso_local void @render_destroy() {
   call void @lml_dib_destroy(ptr @g_dib)
   call void @lml_font_cache_destroy(ptr @g_font_cache)
   ret void
 }
 
-define dso_local void @render_resize(i32 %w_in, i32 %h_in) minsize optsize {
+define dso_local void @render_resize(i32 %w_in, i32 %h_in) {
 entry:
   %w = call i32 @lml_iclamp(i32 %w_in, i32 1, i32 10000)
   %h = call i32 @lml_iclamp(i32 %h_in, i32 1, i32 10000)
@@ -977,7 +977,7 @@ done:
   ret void
 }
 
-define dso_local void @render_paint(ptr %target_hdc, i32 %w_in, i32 %h_in, float %dpi, ptr %layout, ptr %state) minsize optsize {
+define dso_local void @render_paint(ptr %target_hdc, i32 %w_in, i32 %h_in, float %dpi, ptr %layout, ptr %state) {
 entry:
   %pal = alloca %struct.Palette, align 4
   %canvas = alloca %struct.LmlCanvas, align 8

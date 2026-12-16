@@ -198,13 +198,13 @@ declare void @g_object_unref(ptr)
 ; Cross-Thread Wakeup Queue (GLib g_idle_add)
 ; ============================================================================
 
-define internal i32 @on_wake_idle(ptr %ud) minsize optsize nounwind {
+define internal i32 @on_wake_idle(ptr %ud) nounwind {
 entry:
   call void @app_drain_wakes()
   ret i32 0 ; G_SOURCE_REMOVE
 }
 
-define dso_local void @app_post_wake(i32 %kind, i32 %a1, i32 %a2, i32 %a3) minsize optsize nounwind {
+define dso_local void @app_post_wake(i32 %kind, i32 %a1, i32 %a2, i32 %a3) nounwind {
 entry:
   %rdy = load i32, ptr @g_wake_ready, align 4
   %ok = icmp ne i32 %rdy, 0
@@ -251,7 +251,7 @@ done:
   ret void
 }
 
-define internal void @app_drain_wakes() minsize optsize nounwind {
+define internal void @app_drain_wakes() nounwind {
 entry:
   br label %loop
 
@@ -312,7 +312,7 @@ done_unlock:
 ; Tray & Timer Helpers
 ; ============================================================================
 
-define internal void @stop_monitor_timer() minsize optsize nounwind {
+define internal void @stop_monitor_timer() nounwind {
 entry:
   %t = load i32, ptr @g_tm_monitor, align 4
   %has = icmp ne i32 %t, 0
@@ -325,14 +325,14 @@ done:
   ret void
 }
 
-define internal i32 @on_monitor_timeout(ptr %ud) minsize optsize nounwind {
+define internal i32 @on_monitor_timeout(ptr %ud) nounwind {
 entry:
   store i32 0, ptr @g_tm_monitor, align 4
   call void @app_check_monitor_timeout()
   ret i32 0
 }
 
-define internal void @tray_update_icon(i32 %dark_mode) minsize optsize nounwind {
+define internal void @tray_update_icon(i32 %dark_mode) nounwind {
 entry:
   %tr = load ptr, ptr @g_tray, align 8
   %ok = icmp ne ptr %tr, null
@@ -345,7 +345,7 @@ done:
   ret void
 }
 
-define internal void @tray_update_tooltip() minsize optsize nounwind {
+define internal void @tray_update_tooltip() nounwind {
 entry:
   %tip_w = alloca [128 x i16], align 2
   %tip_u8 = alloca [256 x i8], align 1
@@ -366,28 +366,28 @@ done:
 ; AppController Logic (exact match to tray_main.ll)
 ; ============================================================================
 
-define internal void @app_set_status(ptr %msg_w) minsize optsize nounwind {
+define internal void @app_set_status(ptr %msg_w) nounwind {
 entry:
   %cp = call i32 @lml_wstr_copy(ptr @g_app_status, i32 160, ptr %msg_w)
   call void @popup_set_status(ptr @g_app_status)
   ret void
 }
 
-define internal void @app_set_refreshing(i32 %rf) minsize optsize nounwind {
+define internal void @app_set_refreshing(i32 %rf) nounwind {
 entry:
   store i32 %rf, ptr @g_app_refreshing, align 4
   call void @popup_set_refreshing(i32 %rf)
   ret void
 }
 
-define internal void @app_sync_monitor_views() minsize optsize nounwind {
+define internal void @app_sync_monitor_views() nounwind {
 entry:
   call void @tray_update_tooltip()
   call void @popup_sync_monitors()
   ret void
 }
 
-define internal void @app_apply_system_theme(i32 %dark_mode) minsize optsize nounwind {
+define internal void @app_apply_system_theme(i32 %dark_mode) nounwind {
 entry:
   %norm = icmp ne i32 %dark_mode, 0
   %dm = zext i1 %norm to i32
@@ -405,14 +405,14 @@ done:
   ret void
 }
 
-define internal void @app_finish_theme_change() minsize optsize nounwind {
+define internal void @app_finish_theme_change() nounwind {
 entry:
   store i32 0, ptr @g_app_theme_ch, align 4
   call void @popup_set_theme_changing(i32 0)
   ret void
 }
 
-define internal void @app_on_theme_toggled(i32 %ok_flag, i32 %target_dark) minsize optsize nounwind {
+define internal void @app_on_theme_toggled(i32 %ok_flag, i32 %target_dark) nounwind {
 entry:
   %ok = icmp ne i32 %ok_flag, 0
   br i1 %ok, label %succ, label %fail
@@ -428,7 +428,7 @@ fail:
   ret void
 }
 
-define internal void @app_toggle_popup(i32 %from_menu) minsize optsize nounwind {
+define internal void @app_toggle_popup(i32 %from_menu) nounwind {
 entry:
   %is_menu = icmp ne i32 %from_menu, 0
   br i1 %is_menu, label %do_toggle, label %chk_sup
@@ -462,7 +462,7 @@ done:
   ret void
 }
 
-define internal void @app_arm_monitor_timeout() minsize optsize nounwind {
+define internal void @app_arm_monitor_timeout() nounwind {
 entry:
   %now = call i64 @platform_now_ms()
   %ms = call i32 @req_next_timeout_ms(i64 %now)
@@ -477,7 +477,7 @@ done:
   ret void
 }
 
-define internal void @app_send_refresh(i64 %req_id, i32 %clear_status) minsize optsize nounwind {
+define internal void @app_send_refresh(i64 %req_id, i32 %clear_status) nounwind {
 entry:
   %cnt = call i32 @state_take_pending(ptr @g_send_updates, i32 16)
   call void @app_set_refreshing(i32 1)
@@ -512,7 +512,7 @@ failed:
   ret void
 }
 
-define internal void @app_request_refresh_with_status(i32 %clear_status) minsize optsize nounwind {
+define internal void @app_request_refresh_with_status(i32 %clear_status) nounwind {
 entry:
   %req_id = alloca i64, align 8
   %dec = call i32 @req_request_refresh(ptr %req_id)
@@ -532,7 +532,7 @@ done:
   ret void
 }
 
-define internal void @app_send_pending_apply() minsize optsize nounwind {
+define internal void @app_send_pending_apply() nounwind {
 entry:
   %cnt = call i32 @state_take_pending(ptr @g_send_updates, i32 16)
   %has = icmp sgt i32 %cnt, 0
@@ -554,7 +554,7 @@ done:
   ret void
 }
 
-define internal void @app_apply_immediately() minsize optsize nounwind {
+define internal void @app_apply_immediately() nounwind {
 entry:
   %now = call i32 @req_apply_now_or_when_idle()
   %go = icmp ne i32 %now, 0
@@ -566,7 +566,7 @@ done:
   ret void
 }
 
-define internal void @app_handle_apply_report(ptr %outcomes, i32 %count) minsize optsize nounwind {
+define internal void @app_handle_apply_report(ptr %outcomes, i32 %count) nounwind {
 entry:
   %errs = call i32 @state_reconcile_apply(ptr %outcomes, i32 %count)
   call void @app_sync_monitor_views()
@@ -580,7 +580,7 @@ set_err:
   ret void
 }
 
-define internal void @app_finish_worker_request(i64 %req_id) minsize optsize nounwind {
+define internal void @app_finish_worker_request(i64 %req_id) nounwind {
 entry:
   %flags = call i32 @req_finish(i64 %req_id)
   %b0 = and i32 %flags, 1
@@ -604,7 +604,7 @@ done:
   ret void
 }
 
-define internal void @app_replace_monitor_worker(ptr %status_w, i32 %auto_refresh) minsize optsize nounwind {
+define internal void @app_replace_monitor_worker(ptr %status_w, i32 %auto_refresh) nounwind {
 entry:
   %scnt = call i32 @req_collect_inflight(ptr @g_saved_updates, i32 16)
   call void @req_reset()
@@ -627,7 +627,7 @@ clear_all:
   ret void
 }
 
-define internal void @app_check_monitor_timeout() minsize optsize nounwind {
+define internal void @app_check_monitor_timeout() nounwind {
 entry:
   %now = call i64 @platform_now_ms()
   %to = call i32 @req_check_timeout(i64 %now)
@@ -652,7 +652,7 @@ rearm:
   ret void
 }
 
-define internal void @app_drain_monitor_events() minsize optsize nounwind {
+define internal void @app_drain_monitor_events() nounwind {
 entry:
   %disc = alloca i32, align 4
   br label %loop
@@ -762,7 +762,7 @@ arm:
   ret void
 }
 
-define internal void @app_scroll_tray(i32 %delta) minsize optsize nounwind {
+define internal void @app_scroll_tray(i32 %delta) nounwind {
 entry:
   %steps = call i32 @wheel_accumulate(ptr @g_app_tray_wheel, i32 %delta)
   %rf = load i32, ptr @g_app_refreshing, align 4
@@ -787,13 +787,13 @@ done:
 ; Tray, IPC, Hotplug & Popup Callbacks
 ; ============================================================================
 
-define internal void @on_tray_activate(ptr %ud) minsize optsize nounwind {
+define internal void @on_tray_activate(ptr %ud) nounwind {
 entry:
   call void @app_toggle_popup(i32 0)
   ret void
 }
 
-define internal void @on_tray_menu(i32 %item_id, ptr %ud) minsize optsize nounwind {
+define internal void @on_tray_menu(i32 %item_id, ptr %ud) nounwind {
 entry:
   %is_tog = icmp eq i32 %item_id, 1
   br i1 %is_tog, label %do_tog, label %chk_q
@@ -810,7 +810,7 @@ done:
   ret void
 }
 
-define internal void @on_tray_scroll(i32 %delta, i32 %is_vertical, ptr %ud) minsize optsize nounwind {
+define internal void @on_tray_scroll(i32 %delta, i32 %is_vertical, ptr %ud) nounwind {
 entry:
   %ok = icmp ne i32 %is_vertical, 0
   br i1 %ok, label %do_scr, label %done
@@ -821,7 +821,7 @@ done:
   ret void
 }
 
-define internal i32 @on_ipc_readable(ptr %chan, i32 %cond, ptr %ud) minsize optsize nounwind {
+define internal i32 @on_ipc_readable(ptr %chan, i32 %cond, ptr %ud) nounwind {
 entry:
   %buf = alloca [64 x i8], align 1
   %fd = load i32, ptr @g_ipc_fd, align 4
@@ -848,19 +848,19 @@ cont:
   ret i32 1 ; keep watching
 }
 
-define internal void @on_kde_display_hotplug(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) minsize optsize nounwind {
+define internal void @on_kde_display_hotplug(ptr %conn, ptr %sender, ptr %path, ptr %iface, ptr %sig, ptr %params, ptr %ud) nounwind {
 entry:
   call void @app_request_refresh_with_status(i32 0)
   ret void
 }
 
-define dso_local void @app_on_popup_closed() minsize optsize nounwind {
+define dso_local void @app_on_popup_closed() nounwind {
 entry:
   call void @popup_closed()
   ret void
 }
 
-define dso_local void @app_on_brightness_changed(ptr %id_w, i32 %value) minsize optsize nounwind {
+define dso_local void @app_on_brightness_changed(ptr %id_w, i32 %value) nounwind {
 entry:
   %sy = load i32, ptr @g_app_sync, align 4
   %chg = call i32 @state_update_brightness(ptr %id_w, i32 %value, i32 %sy)
@@ -874,7 +874,7 @@ done:
   ret void
 }
 
-define dso_local void @app_on_brightness_scrolled(ptr %id_w, i32 %steps) minsize optsize nounwind {
+define dso_local void @app_on_brightness_scrolled(ptr %id_w, i32 %steps) nounwind {
 entry:
   %cur = call i32 @state_brightness_for(ptr %id_w)
   %next = call i32 @state_brightness_after_scroll(i32 %cur, i32 %steps)
@@ -882,19 +882,19 @@ entry:
   ret void
 }
 
-define dso_local void @app_on_sync_changed(i32 %sync_all) minsize optsize nounwind {
+define dso_local void @app_on_sync_changed(i32 %sync_all) nounwind {
 entry:
   store i32 %sync_all, ptr @g_app_sync, align 4
   ret void
 }
 
-define dso_local void @app_on_refresh_requested() minsize optsize nounwind {
+define dso_local void @app_on_refresh_requested() nounwind {
 entry:
   call void @app_request_refresh_with_status(i32 1)
   ret void
 }
 
-define dso_local void @app_on_theme_toggle_requested() minsize optsize nounwind {
+define dso_local void @app_on_theme_toggle_requested() nounwind {
 entry:
   %busy = load i32, ptr @g_app_theme_ch, align 4
   %is_b = icmp ne i32 %busy, 0
@@ -914,7 +914,7 @@ done:
 ; Process Entry Point (main)
 ; ============================================================================
 
-define dso_local i32 @main(i32 %argc, ptr %argv) minsize optsize nounwind {
+define dso_local i32 @main(i32 %argc, ptr %argv) nounwind {
 entry:
   %argc_a = alloca i32, align 4
   %argv_a = alloca ptr, align 8

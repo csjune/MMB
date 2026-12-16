@@ -138,7 +138,7 @@ declare i32 @gdk_monitor_get_scale_factor(ptr)
 ; Monotonic Clock & Tray Icon
 ; ============================================================================
 
-define dso_local i64 @platform_now_ms() minsize optsize nounwind {
+define dso_local i64 @platform_now_ms() nounwind {
 entry:
   %ts = alloca %struct.Timespec, align 8
   %r = call i32 @clock_gettime(i32 1, ptr %ts) ; CLOCK_MONOTONIC = 1
@@ -153,7 +153,7 @@ entry:
 }
 
 ; Renders 32x32 ARGB32 big-endian tray icon (4096 bytes) tinted for dark or light panel.
-define dso_local void @platform_build_tray_icon_argb_be(i32 %dark_mode, ptr %out_4096) minsize optsize nounwind {
+define dso_local void @platform_build_tray_icon_argb_be(i32 %dark_mode, ptr %out_4096) nounwind {
 entry:
   %is_dark = icmp ne i32 %dark_mode, 0
   %col = select i1 %is_dark, i8 -11, i8 28 ; 0xF5 white on dark panel / 0x1C charcoal on light panel
@@ -186,38 +186,38 @@ done:
 ; System Theme & Accent Color (lml-ext/portal) + Async Theme Toggle
 ; ============================================================================
 
-define dso_local i32 @platform_theme_system_dark() minsize optsize nounwind {
+define dso_local i32 @platform_theme_system_dark() nounwind {
 entry:
   %d = call i32 @lml_portal_color_scheme_dark()
   ret i32 %d
 }
 
-define dso_local i32 @platform_theme_accent_rgb(i32 %dark_mode) minsize optsize nounwind {
+define dso_local i32 @platform_theme_accent_rgb(i32 %dark_mode) nounwind {
 entry:
   %rgb = call i32 @lml_portal_accent_color_rgb(i32 %dark_mode)
   ret i32 %rgb
 }
 
-define internal void @on_portal_dark(i32 %is_dark, ptr %ud) minsize optsize nounwind {
+define internal void @on_portal_dark(i32 %is_dark, ptr %ud) nounwind {
 entry:
   call void @app_post_wake(i32 3, i32 %is_dark, i32 0, i32 0) ; WAKE_THEME_CHANGED = 3
   ret void
 }
 
-define internal void @on_portal_accent(i32 %rgb, ptr %ud) minsize optsize nounwind {
+define internal void @on_portal_accent(i32 %rgb, ptr %ud) nounwind {
 entry:
   call void @app_post_wake(i32 6, i32 %rgb, i32 0, i32 0) ; WAKE_ACCENT_CHANGED = 6
   ret void
 }
 
-define dso_local void @platform_theme_start_watch() minsize optsize nounwind {
+define dso_local void @platform_theme_start_watch() nounwind {
 entry:
   call void @lml_portal_watch_color_scheme(ptr @on_portal_dark, ptr null)
   call void @lml_portal_watch_accent_color(ptr @on_portal_accent, ptr null)
   ret void
 }
 
-define internal i32 @run_cmd_quiet(ptr %argv) minsize optsize nounwind {
+define internal i32 @run_cmd_quiet(ptr %argv) nounwind {
 entry:
   %status = alloca i32, align 4
   %pid = call i32 @fork()
@@ -267,7 +267,7 @@ ret0:
   ret i32 0
 }
 
-define internal ptr @theme_toggle_thread(ptr %arg) minsize optsize nounwind {
+define internal ptr @theme_toggle_thread(ptr %arg) nounwind {
 entry:
   %argv_kde = alloca [3 x ptr], align 8
   %argv_gnm = alloca [5 x ptr], align 8
@@ -309,7 +309,7 @@ finish:
   ret ptr null
 }
 
-define dso_local void @theme_request_toggle(i32 %cur_dark) minsize optsize nounwind {
+define dso_local void @theme_request_toggle(i32 %cur_dark) nounwind {
 entry:
   %tid = alloca i64, align 8
   %is_d = icmp ne i32 %cur_dark, 0
@@ -333,7 +333,7 @@ fail:
 ; GDK3 Work Area Lookup
 ; ============================================================================
 
-define dso_local void @platform_work_area_near_cursor(ptr %out_wa) minsize optsize nounwind {
+define dso_local void @platform_work_area_near_cursor(ptr %out_wa) nounwind {
 entry:
   %mx = alloca i32, align 4
   %my = alloca i32, align 4
