@@ -129,7 +129,7 @@ declare ptr @memcpy(ptr, ptr, i64)
 declare i32 @lml_iclamp(i32, i32, i32)
 declare i32 @lml_wstr_len(ptr)
 declare i32 @lml_wstr_eq(ptr, ptr)
-declare i32 @lml_wstr_eq_icase(ptr, ptr)
+declare i32 @lml_wstr_eq_bmp_icase(ptr, ptr)
 declare i16 @lml_wch_upper_ascii(i16)
 declare i32 @lml_wstr_copy(ptr, i32, ptr)
 declare i32 @lml_wstr_append(ptr, i32, ptr)
@@ -1086,7 +1086,7 @@ loop:
   %i = phi i32 [ 0, %entry ], [ %i1, %next ]
   %i64 = zext i32 %i to i64
   %kp = getelementptr %struct.WmiStrPair, ptr %arr, i64 %i64, i32 0, i64 0
-  %eq = call i32 @lml_wstr_eq_icase(ptr %kp, ptr %key)
+  %eq = call i32 @lml_wstr_eq_bmp_icase(ptr %kp, ptr %key)
   %hit = icmp ne i32 %eq, 0
   br i1 %hit, label %found, label %next
 found:

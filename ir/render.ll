@@ -68,16 +68,16 @@
 
 declare float @lml_fmax(float, float)
 declare i32 @lml_iclamp(i32, i32, i32)
-declare i32 @lml_floor_i32(float)
-declare i32 @lml_ceil_i32(float)
-declare i32 @lml_round_i32(float)
+declare i32 @lml_floor_f32_to_i32_saturating(float)
+declare i32 @lml_ceil_f32_to_i32_saturating(float)
+declare i32 @lml_round_f32_to_i32_saturating(float)
 declare i32 @lml_wstr_len(ptr)
-declare i32 @lml_wstr_from_u32(ptr, i32, i32)
+declare i32 @lml_wstr_format_u32_dec(ptr, i32, i32)
 
 declare i32 @lml_color_to_colorref(i32)
 declare i32 @lml_color_scaled(i32, float)
 declare i32 @lml_color_over(i32, float, i32)
-declare float @lml_relative_luminance(i32)
+declare float @lml_gfx_srgb24_relative_luminance(i32)
 declare void @lml_canvas_set_clip(ptr, i32, i32, i32, i32)
 declare void @lml_canvas_reset_clip(ptr)
 declare void @lml_canvas_clear(ptr, i32)
@@ -91,7 +91,7 @@ declare i32 @lml_dib_ensure(ptr, i32, i32, i32)
 declare void @lml_dib_begin_canvas(ptr, ptr, i32, i32)
 declare i32 @lml_dib_present(ptr, ptr, i32, i32)
 declare void @lml_font_cache_destroy(ptr)
-declare ptr @lml_font_cache_get(ptr, ptr, i32, ptr, i32, i32)
+declare ptr @lml_font_cache_borrow(ptr, ptr, i32, ptr, i32, i32)
 
 declare void @layout_row(ptr, i32, float, ptr)
 declare i32 @layout_scrollbar(ptr, float, ptr)
@@ -160,7 +160,7 @@ entry:
   %pf = select i1 %is_dark, float 0x3FEA3D70A0000000, float 0x3FE99999A0000000 ; 0.82 vs 0.80
   %acc_h = call i32 @lml_color_scaled(i32 %accent_rgb, float %hf)
   %acc_p = call i32 @lml_color_scaled(i32 %accent_rgb, float %pf)
-  %lum = call float @lml_relative_luminance(i32 %accent_rgb)
+  %lum = call float @lml_gfx_srgb24_relative_luminance(i32 %accent_rgb)
   %bright = fcmp ogt float %lum, 0x3FDAE147A0000000 ; 0.42
   %acc_fg = select i1 %bright, i32 1052688, i32 16777215 ; 0x101010 vs 0xFFFFFF
 
@@ -235,10 +235,10 @@ define internal void @to_win32_rect(ptr %rf, float %scale, ptr %out) {
   %ts = fmul float %t, %scale
   %rs = fmul float %r, %scale
   %bs = fmul float %b, %scale
-  %li = call i32 @lml_round_i32(float %ls)
-  %ti = call i32 @lml_round_i32(float %ts)
-  %ri = call i32 @lml_round_i32(float %rs)
-  %bi = call i32 @lml_round_i32(float %bs)
+  %li = call i32 @lml_round_f32_to_i32_saturating(float %ls)
+  %ti = call i32 @lml_round_f32_to_i32_saturating(float %ts)
+  %ri = call i32 @lml_round_f32_to_i32_saturating(float %rs)
+  %bi = call i32 @lml_round_f32_to_i32_saturating(float %bs)
   %ol = getelementptr %struct.Rect, ptr %out, i64 0, i32 0
   %ot = getelementptr %struct.Rect, ptr %out, i64 0, i32 1
   %or = getelementptr %struct.Rect, ptr %out, i64 0, i32 2
@@ -426,9 +426,9 @@ clip_setup:
   %vt_s = fmul float %vt, %scale
   %lw_s = fmul float %lw, %scale
   %vb_s = fmul float %vb, %scale
-  %ct = call i32 @lml_floor_i32(float %vt_s)
-  %cr = call i32 @lml_ceil_i32(float %lw_s)
-  %cb = call i32 @lml_ceil_i32(float %vb_s)
+  %ct = call i32 @lml_floor_f32_to_i32_saturating(float %vt_s)
+  %cr = call i32 @lml_ceil_f32_to_i32_saturating(float %lw_s)
+  %cb = call i32 @lml_ceil_f32_to_i32_saturating(float %vb_s)
   call void @lml_canvas_set_clip(ptr %canvas, i32 0, i32 %ct, i32 %cr, i32 %cb)
 
   %mons_p = getelementptr %struct.RenderState, ptr %state, i64 0, i32 0
@@ -802,9 +802,9 @@ draw_rows:
   %vts = fmul float %vt, %scale
   %lws = fmul float %lw, %scale
   %vbs = fmul float %vb, %scale
-  %ct = call i32 @lml_floor_i32(float %vts)
-  %cr = call i32 @lml_ceil_i32(float %lws)
-  %cb = call i32 @lml_ceil_i32(float %vbs)
+  %ct = call i32 @lml_floor_f32_to_i32_saturating(float %vts)
+  %cr = call i32 @lml_ceil_f32_to_i32_saturating(float %lws)
+  %cb = call i32 @lml_ceil_f32_to_i32_saturating(float %vbs)
   %icr = call i32 @IntersectClipRect(ptr %dc, i32 0, i32 %ct, i32 %cr, i32 %cb)
 
   %mons_p = getelementptr %struct.RenderState, ptr %state, i64 0, i32 0
@@ -838,7 +838,7 @@ paint_row:
 
   %brp = getelementptr %struct.MonitorItem, ptr %mons, i64 %i64, i32 2
   %br = load i32, ptr %brp, align 4
-  %vlen = call i32 @lml_wstr_from_u32(ptr %val_buf, i32 16, i32 %br)
+  %vlen = call i32 @lml_wstr_format_u32_dec(ptr %val_buf, i32 16, i32 %br)
   %vr = getelementptr %struct.RowLayout, ptr %row, i64 0, i32 7
   call void @to_win32_rect(ptr %vr, float %scale, ptr %rc)
   call void @draw_text_line(ptr %dc, ptr %val_buf, i32 %vlen, ptr %rc, i32 %fg_rgb, i32 2086)
@@ -986,7 +986,7 @@ entry:
   %h = call i32 @lml_iclamp(i32 %h_in, i32 1, i32 10000)
   %sc0 = fdiv float %dpi, 9.600000e+01
   %scale = call float @lml_fmax(float %sc0, float 1.0)
-  %dpi0 = call i32 @lml_round_i32(float %dpi)
+  %dpi0 = call i32 @lml_round_f32_to_i32_saturating(float %dpi)
   %dpi_key = call i32 @lml_iclamp(i32 %dpi0, i32 96, i32 384)
 
   %ok_dib = call i32 @lml_dib_ensure(ptr @g_dib, i32 %w, i32 %h, i32 0)
@@ -996,9 +996,9 @@ entry:
 paint:
   %dcp = getelementptr %struct.LmlDib, ptr @g_dib, i64 0, i32 0
   %dc = load ptr, ptr %dcp, align 8
-  %fbody = call ptr @lml_font_cache_get(ptr @g_font_cache, ptr %dc, i32 %dpi_key, ptr @g_font_specs, i32 3, i32 0)
-  %fstatus = call ptr @lml_font_cache_get(ptr @g_font_cache, ptr %dc, i32 %dpi_key, ptr @g_font_specs, i32 3, i32 1)
-  %ficon = call ptr @lml_font_cache_get(ptr @g_font_cache, ptr %dc, i32 %dpi_key, ptr @g_font_specs, i32 3, i32 2)
+  %fbody = call ptr @lml_font_cache_borrow(ptr @g_font_cache, ptr %dc, i32 %dpi_key, ptr @g_font_specs, i32 3, i32 0)
+  %fstatus = call ptr @lml_font_cache_borrow(ptr @g_font_cache, ptr %dc, i32 %dpi_key, ptr @g_font_specs, i32 3, i32 1)
+  %ficon = call ptr @lml_font_cache_borrow(ptr @g_font_cache, ptr %dc, i32 %dpi_key, ptr @g_font_specs, i32 3, i32 2)
 
   %dmp = getelementptr %struct.RenderState, ptr %state, i64 0, i32 2
   %accp = getelementptr %struct.RenderState, ptr %state, i64 0, i32 3

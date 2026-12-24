@@ -37,6 +37,7 @@
 @g_refresh_coalesced = external global i32
 
 ; lml/core
+declare void @lml_linux_save_startup(i64, ptr, ptr)
 declare void @lml_free(ptr)
 declare i32 @lml_str_eq(ptr, ptr)
 declare i32 @lml_wstr_len(ptr)
@@ -78,7 +79,7 @@ declare ptr @lml_tray_linux_create(ptr, ptr, ptr, ptr, ptr)
 declare void @lml_tray_linux_set_icon_argb_be(ptr, i32, i32, ptr)
 declare void @lml_tray_linux_set_tooltip(ptr, ptr)
 declare void @lml_tray_linux_set_menu(ptr, i32, ptr)
-declare void @lml_tray_linux_set_scroll_cb(ptr, ptr)
+declare void @lml_tray_linux_set_scroll_callback(ptr, ptr)
 declare void @lml_tray_linux_destroy(ptr)
 declare void @lml_portal_stop()
 
@@ -914,12 +915,14 @@ done:
 ; Process Entry Point (main)
 ; ============================================================================
 
-define dso_local i32 @main(i32 %argc, ptr %argv) nounwind {
+define dso_local i32 @main(i32 %argc, ptr %argv, ptr %envp) nounwind {
 entry:
   %argc_a = alloca i32, align 4
   %argv_a = alloca ptr, align 8
   %menu = alloca [3 x %struct.LmlTrayMenuItem], align 8
 
+  %argc64 = sext i32 %argc to i64
+  call void @lml_linux_save_startup(i64 %argc64, ptr %argv, ptr %envp)
   store i32 %argc, ptr %argc_a, align 4
   store ptr %argv, ptr %argv_a, align 8
 
@@ -984,7 +987,7 @@ init_theme:
   br i1 %has_tr, label %setup_tray, label %start_bg
 
 setup_tray:
-  call void @lml_tray_linux_set_scroll_cb(ptr %tr, ptr @on_tray_scroll)
+  call void @lml_tray_linux_set_scroll_callback(ptr %tr, ptr @on_tray_scroll)
   call void @tray_update_icon(i32 %init_dark)
   call void @tray_update_tooltip()
 

@@ -17,7 +17,7 @@ declare ptr @memset(ptr, i32, i64)
 declare i32 @lml_wstr_eq(ptr, ptr)
 declare i32 @lml_wstr_copy(ptr, i32, ptr)
 declare i32 @lml_wstr_append(ptr, i32, ptr)
-declare i64 @lml_pack_point(i32, i32)
+declare i64 @lml_pack_win32_point(i32, i32)
 declare i32 @lml_single_instance_acquire(ptr, ptr)
 declare i32 @lml_theme_system_dark()
 declare i32 @lml_theme_apps_dark()
@@ -551,7 +551,7 @@ fail_no_worker:
 define private i32 @point_in_notification_area(i32 %x, i32 %y) {
 entry:
   %cls = alloca [64 x i16], align 2
-  %pt = call i64 @lml_pack_point(i32 %x, i32 %y)
+  %pt = call i64 @lml_pack_win32_point(i32 %x, i32 %y)
   %w = call ptr @WindowFromPoint(i64 %pt)
   %wnull = icmp eq ptr %w, null
   br i1 %wnull, label %no, label %root

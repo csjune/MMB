@@ -22,10 +22,10 @@ Multi Monitor Brightness is a lightweight Windows and Linux tray app for adjusti
 
 - **Windows:**
   - Segoe Fluent Icons font (falls back to Segoe MDL2 Assets)
-  - Build toolchain: [`lml`](https://github.com/lml-pkg/lml), LLVM (`clang`, `lld-link`, `llvm-readobj`), and Windows SDK (`rc.exe`, `.lib`s)
+  - Build toolchain: [`lml`](https://github.com/lml-pkg/lml), LLVM 23+ (`clang`, `lld-link`, `llvm-readobj`), and Windows SDK (`rc.exe`, `.lib`s)
 - **Linux:**
   - GTK 3, Cairo, Pango, GLib/GIO (`libgtk-3-dev libcairo2-dev libpango1.0-dev libglib2.0-dev`)
-  - Build toolchain: [`lml`](https://github.com/lml-pkg/lml), LLVM (`clang`, `ld.lld`)
+  - Build toolchain: [`lml`](https://github.com/lml-pkg/lml), LLVM 23+ (`clang`, `ld.lld`, `llvm-readobj`)
 
 ## Build
 

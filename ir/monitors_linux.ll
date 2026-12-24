@@ -109,7 +109,7 @@ declare i32 @lml_utf8_to_utf16_buf(ptr, i32, ptr, i32)
 declare void @lml_buf_init(ptr)
 declare void @lml_buf_free(ptr)
 declare i32 @lml_buf_push_u32_dec(ptr, i32)
-declare i32 @lml_fs_read_file(ptr, ptr, i32, ptr)
+declare i32 @lml_fs_read_file_append_to_buf(ptr, ptr, i32, ptr)
 
 ; UI wakeup callback (defined in tray_main_linux.ll, stubbed in test_runner_linux.ll)
 declare void @app_post_wake(i32, i32, i32, i32)
@@ -446,7 +446,7 @@ entry:
   %buf = alloca %struct.LmlByteBuf, align 8
   %err = alloca i32, align 4
   call void @lml_buf_init(ptr %buf)
-  %ok = call i32 @lml_fs_read_file(ptr %path, ptr %buf, i32 64, ptr %err)
+  %ok = call i32 @lml_fs_read_file_append_to_buf(ptr %path, ptr %buf, i32 64, ptr %err)
   %good = icmp ne i32 %ok, 0
   br i1 %good, label %parse, label %fail
 
@@ -1126,7 +1126,7 @@ chk_adapter:
   %c2 = call i32 @lml_str_append(ptr %npath, i32 160, ptr %dname)
   %c3 = call i32 @lml_str_append(ptr %npath, i32 160, ptr @s_f_name)
   call void @lml_buf_init(ptr %nbuf)
-  %rok = call i32 @lml_fs_read_file(ptr %npath, ptr %nbuf, i32 128, ptr %err)
+  %rok = call i32 @lml_fs_read_file_append_to_buf(ptr %npath, ptr %nbuf, i32 128, ptr %err)
   %r_ok = icmp ne i32 %rok, 0
   br i1 %r_ok, label %filter_name, label %free_adp_ok
 

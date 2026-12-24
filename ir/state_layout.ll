@@ -38,16 +38,16 @@ declare float @lml_fmin(float, float)
 declare float @lml_fmax(float, float)
 declare float @lml_fclamp(float, float, float)
 declare i32 @lml_iclamp(i32, i32, i32)
-declare i32 @lml_floor_i32(float)
-declare i32 @lml_ceil_i32(float)
-declare i32 @lml_round_i32(float)
+declare i32 @lml_floor_f32_to_i32_saturating(float)
+declare i32 @lml_ceil_f32_to_i32_saturating(float)
+declare i32 @lml_round_f32_to_i32_saturating(float)
 declare i32 @lml_wstr_len(ptr)
 declare i32 @lml_wstr_eq(ptr, ptr)
 declare i16 @lml_wch_upper_ascii(i16)
 declare i32 @lml_wstr_copy(ptr, i32, ptr)
 declare i32 @lml_wstr_append(ptr, i32, ptr)
 declare i32 @lml_wstr_append_ch(ptr, i32, i16)
-declare i32 @lml_wstr_from_u32(ptr, i32, i32)
+declare i32 @lml_wstr_format_u32_dec(ptr, i32, i32)
 declare ptr @memset(ptr, i32, i64)
 
 ; ============================================================================
@@ -74,7 +74,7 @@ declare ptr @memset(ptr, i32, i64)
 define dso_local i32 @wstr_append_u32(ptr %dst, i32 %cap, i32 %val) nounwind {
 entry:
   %num = alloca [16 x i16], align 2
-  %n = call i32 @lml_wstr_from_u32(ptr %num, i32 16, i32 %val)
+  %n = call i32 @lml_wstr_format_u32_dec(ptr %num, i32 16, i32 %val)
   %r = call i32 @lml_wstr_append(ptr %dst, i32 %cap, ptr %num)
   ret i32 %r
 }
@@ -732,8 +732,8 @@ with_wa:
 
   %wf = fmul float 3.480000e+02, %asc
   %hf = fmul float %log_h, %asc
-  %w0 = call i32 @lml_ceil_i32(float %wf)
-  %h0 = call i32 @lml_ceil_i32(float %hf)
+  %w0 = call i32 @lml_ceil_f32_to_i32_saturating(float %wf)
+  %h0 = call i32 @lml_ceil_f32_to_i32_saturating(float %hf)
   %w = call i32 @lml_iclamp(i32 %w0, i32 1, i32 10000)
   %h = call i32 @lml_iclamp(i32 %h0, i32 1, i32 10000)
   %tx0 = sub i32 %ar, %w
@@ -747,8 +747,8 @@ no_wa:
   %fsc = call float @lml_fmax(float %fallback_scale, float 1.0)
   %wf2 = fmul float 3.480000e+02, %fsc
   %hf2 = fmul float %base_h, %fsc
-  %w20 = call i32 @lml_ceil_i32(float %wf2)
-  %h20 = call i32 @lml_ceil_i32(float %hf2)
+  %w20 = call i32 @lml_ceil_f32_to_i32_saturating(float %wf2)
+  %h20 = call i32 @lml_ceil_f32_to_i32_saturating(float %hf2)
   %w2 = call i32 @lml_iclamp(i32 %w20, i32 1, i32 10000)
   %h2 = call i32 @lml_iclamp(i32 %h20, i32 1, i32 10000)
   br label %store
@@ -1003,7 +1003,7 @@ calc:
   %d = fsub float %mx, %left
   %ratio = fdiv float %d, %range
   %steps_f = fmul float %ratio, 2.000000e+01 ; * 100 / 5
-  %snapped_i = call i32 @lml_round_i32(float %steps_f)
+  %snapped_i = call i32 @lml_round_f32_to_i32_saturating(float %steps_f)
   %val = mul i32 %snapped_i, 5
   %cl = call i32 @lml_iclamp(i32 %val, i32 0, i32 100)
   ret i32 %cl

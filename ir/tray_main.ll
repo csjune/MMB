@@ -76,7 +76,7 @@ declare void @req_reset()
 
 ; lml-ext/win & lml-ext/tray
 declare void @lml_enable_per_monitor_dpi()
-declare void @lml_icon_sizes(ptr, ptr)
+declare void @lml_win_system_icon_sizes_px(ptr, ptr)
 declare i32 @lml_theme_system_dark()
 declare i32 @lml_theme_accent_rgb(i32)
 declare void @lml_theme_set_menu_dark(i32)
@@ -87,7 +87,7 @@ declare i32 @lml_tray_set_icon(ptr, ptr)
 declare i32 @lml_tray_set_tooltip(ptr, ptr)
 declare i32 @lml_tray_remove(ptr)
 declare i32 @lml_tray_get_rect(ptr, ptr)
-declare i32 @lml_tray_register_taskbar_msg(ptr)
+declare i32 @lml_tray_register_taskbar_created_message(ptr)
 
 ; theme_hook.ll
 declare i32 @single_instance_acquire()
@@ -1046,7 +1046,7 @@ init_app:
   ; 3. Load embedded icons from .rsrc (1=app, 2=tray-light, 3=tray-dark)
   store i32 16, ptr %sm_sz, align 4
   store i32 32, ptr %lg_sz, align 4
-  call void @lml_icon_sizes(ptr %sm_sz, ptr %lg_sz)
+  call void @lml_win_system_icon_sizes_px(ptr %sm_sz, ptr %lg_sz)
   %ssz = load i32, ptr %sm_sz, align 4
   %lsz = load i32, ptr %lg_sz, align 4
   %hinst = call ptr @GetModuleHandleW(ptr null)
@@ -1086,7 +1086,7 @@ init_app:
 setup_tb:
   store ptr %thwnd, ptr @g_tray_hwnd, align 8
   call void @lml_tray_init(ptr @g_tray, ptr %thwnd, i32 1, i32 32769)
-  %tb = call i32 @lml_tray_register_taskbar_msg(ptr %thwnd)
+  %tb = call i32 @lml_tray_register_taskbar_created_message(ptr %thwnd)
   store i32 %tb, ptr @g_taskbar_msg, align 4
   %added = call i32 @lml_tray_add(ptr @g_tray, ptr %init_ic, ptr %init_tip)
   %a_ok = icmp ne i32 %added, 0

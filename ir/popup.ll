@@ -55,7 +55,7 @@ declare float @llvm.fabs.f32(float)
 declare float @lml_fmax(float, float)
 declare float @lml_fclamp(float, float, float)
 declare i32 @lml_iclamp(i32, i32, i32)
-declare i32 @lml_ceil_i32(float)
+declare i32 @lml_ceil_f32_to_i32_saturating(float)
 declare ptr @memset(ptr, i32, i64)
 declare i32 @lml_wstr_copy(ptr, i32, ptr)
 declare i32 @lml_wstr_eq(ptr, ptr)
@@ -71,7 +71,7 @@ declare i32 @layout_slider_value(float, float, float)
 declare float @layout_scroll_for_thumb(float, ptr)
 declare float @layout_scroll_reveal_row(i32, float, float, float)
 
-declare float @lml_system_scale()
+declare float @lml_win_system_dpi_scale()
 declare void @lml_work_area_near_cursor(ptr)
 declare i32 @lml_dwm_apply_window(ptr, i32, i32, i32)
 declare i32 @lml_point_in_rect(i32, i32, ptr)
@@ -468,8 +468,8 @@ define internal void @on_dpi_changed(ptr %hwnd, i64 %wparam, i64 %lparam) {
   %wf = fmul float 3.480000e+02, %sc
   %lh = load float, ptr @g_popup_lh, align 4
   %hf = fmul float %lh, %sc
-  %w0 = call i32 @lml_ceil_i32(float %wf)
-  %h0 = call i32 @lml_ceil_i32(float %hf)
+  %w0 = call i32 @lml_ceil_f32_to_i32_saturating(float %wf)
+  %h0 = call i32 @lml_ceil_f32_to_i32_saturating(float %hf)
   %w = call i32 @lml_iclamp(i32 %w0, i32 1, i32 10000)
   %h = call i32 @lml_iclamp(i32 %h0, i32 1, i32 10000)
   call void @render_resize(i32 %w, i32 %h)
@@ -1323,7 +1323,7 @@ sc_win:
   %scw = call float @lml_fmax(float %scw0, float 1.0)
   br label %got_sc
 sc_sys:
-  %scs = call float @lml_system_scale()
+  %scs = call float @lml_win_system_dpi_scale()
   br label %got_sc
 got_sc:
   %fb_sc = phi float [ %scw, %sc_win ], [ %scs, %sc_sys ]

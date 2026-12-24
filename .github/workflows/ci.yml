@@ -21,23 +21,38 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.1
 
-      - name: Ensure LLVM toolchain
+      - name: Cache LLVM 23.1.7 (Windows x64)
+        uses: actions/cache@v4
+        with:
+          path: C:\llvm-23
+          key: llvm-23.1.7-win-x64
+
+      - name: Install LLVM 23.1.7 (Windows x64)
         shell: pwsh
         run: |
-          $llvmBin = "C:\Program Files\LLVM\bin"
-          if ((Test-Path (Join-Path $llvmBin "clang.exe")) -and (Test-Path (Join-Path $llvmBin "lld-link.exe"))) {
-            Add-Content -Path $env:GITHUB_PATH -Value $llvmBin
-            $env:PATH = "$llvmBin;$env:PATH"
+          $ErrorActionPreference = "Stop"
+          if (-not (Test-Path "C:\llvm-23\bin\clang.exe")) {
+            New-Item -ItemType Directory -Force -Path "C:\llvm-23" | Out-Null
+            $archive = Join-Path $env:RUNNER_TEMP "llvm-23.1.7-win-x64.tar.xz"
+            curl.exe -fsSL --retry 5 --retry-all-errors -o $archive "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.xz"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to download LLVM 23.1.7" }
+            tar.exe -xf $archive --strip-components=1 -C "C:\llvm-23"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to extract LLVM 23.1.7" }
+            Remove-Item -Force $archive
           }
-          if (-not (Get-Command clang.exe -ErrorAction SilentlyContinue) -or -not (Get-Command lld-link.exe -ErrorAction SilentlyContinue)) {
-            choco install llvm --no-progress -y
-            if (Test-Path $llvmBin) {
-              Add-Content -Path $env:GITHUB_PATH -Value $llvmBin
-              $env:PATH = "$llvmBin;$env:PATH"
-            }
+          "C:\llvm-23\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Check LLVM 23 toolchain
+        shell: pwsh
+        run: |
+          $version = clang --version
+          if ($LASTEXITCODE -ne 0) { throw "clang --version failed" }
+          if (($version -join " ") -notmatch 'clang version (\d+)\.' -or [int]$Matches[1] -lt 23) {
+            throw "Clang 23+ required"
           }
-          clang --version
+          $version
           lld-link --version
+          llvm-readobj --version
 
       - name: Bootstrap lml
         shell: pwsh
@@ -121,10 +136,36 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.1
 
-      - name: Install LLVM toolchain and desktop dev libs
+      - name: Cache LLVM 23.1.7 (Linux x64)
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/llvm-23
+          key: llvm-23.1.7-linux-x64
+
+      - name: Install LLVM 23.1.7 and desktop dev libs
         run: |
+          set -euo pipefail
+          if [ ! -x "$HOME/.local/llvm-23/bin/clang" ]; then
+            mkdir -p "$HOME/.local/llvm-23"
+            ARCHIVE="$RUNNER_TEMP/llvm-23.1.7-linux-x64.tar.xz"
+            curl -fsSL --retry 5 --retry-all-errors -o "$ARCHIVE" \
+              "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/LLVM-23.1.7-Linux-X64.tar.xz"
+            tar -xJf "$ARCHIVE" --strip-components=1 -C "$HOME/.local/llvm-23"
+            rm -f "$ARCHIVE"
+          fi
+          echo "$HOME/.local/llvm-23/bin" >> "$GITHUB_PATH"
           sudo apt-get update
-          sudo apt-get install -y clang lld llvm libgtk-3-dev libcairo2-dev libpango1.0-dev libglib2.0-dev
+          sudo apt-get install -y libgtk-3-dev libcairo2-dev libpango1.0-dev libglib2.0-dev
+
+      - name: Check LLVM 23 toolchain
+        run: |
+          set -euo pipefail
+          version=$(clang --version)
+          echo "$version"
+          [[ "$version" =~ clang\ version\ ([0-9]+)\. ]]
+          (( BASH_REMATCH[1] >= 23 ))
+          ld.lld --version
+          opt --version
 
       - name: Bootstrap lml
         run: |

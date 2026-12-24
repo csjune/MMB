@@ -79,16 +79,16 @@ declare ptr @memset(ptr, i32, i64)
 declare ptr @lml_alloc_zero(i64)
 declare void @lml_free(ptr)
 declare float @lml_fclamp(float, float, float)
-declare i32 @lml_floor_i32(float)
-declare i32 @lml_ceil_i32(float)
-declare i32 @lml_round_i32(float)
+declare i32 @lml_floor_f32_to_i32_saturating(float)
+declare i32 @lml_ceil_f32_to_i32_saturating(float)
+declare i32 @lml_round_f32_to_i32_saturating(float)
 declare i32 @lml_str_eq(ptr, ptr)
 declare i32 @lml_wstr_len(ptr)
 declare i32 @lml_wstr_eq(ptr, ptr)
-declare i32 @lml_wstr_eq_icase(ptr, ptr)
+declare i32 @lml_wstr_eq_bmp_icase(ptr, ptr)
 declare i32 @lml_wstr_copy(ptr, i32, ptr)
 declare void @lml_wstr_trim_inplace(ptr)
-declare i32 @lml_wstr_from_u32(ptr, i32, i32)
+declare i32 @lml_wstr_format_u32_dec(ptr, i32, i32)
 declare void @lml_buf_init(ptr)
 declare void @lml_buf_free(ptr)
 declare i32 @lml_buf_push_cstr(ptr, ptr)
@@ -204,18 +204,18 @@ entry:
   %buf = alloca [32 x i16], align 2
   %l1 = call i32 @lml_wstr_len(ptr @w_abc)
   %ok1 = icmp eq i32 %l1, 3
-  %e1 = call i32 @lml_wstr_eq_icase(ptr @w_abc, ptr @w_ABC)
+  %e1 = call i32 @lml_wstr_eq_bmp_icase(ptr @w_abc, ptr @w_ABC)
   %ok2 = icmp ne i32 %e1, 0
   %c1 = call i32 @lml_wstr_copy(ptr %buf, i32 32, ptr @w_pad)
   call void @lml_wstr_trim_inplace(ptr %buf)
   %e2 = call i32 @lml_wstr_eq(ptr %buf, ptr @w_hi)
   %ok3 = icmp ne i32 %e2, 0
-  %u1 = call i32 @lml_wstr_from_u32(ptr %buf, i32 32, i32 12345)
+  %u1 = call i32 @lml_wstr_format_u32_dec(ptr %buf, i32 32, i32 12345)
   %e3 = call i32 @lml_wstr_eq(ptr %buf, ptr @w_12345)
   %ok4 = icmp ne i32 %e3, 0
-  %fl = call i32 @lml_floor_i32(float -1.25)
-  %cl = call i32 @lml_ceil_i32(float 1.25)
-  %rn = call i32 @lml_round_i32(float 0x4004CCCCC0000000)
+  %fl = call i32 @lml_floor_f32_to_i32_saturating(float -1.25)
+  %cl = call i32 @lml_ceil_f32_to_i32_saturating(float 1.25)
+  %rn = call i32 @lml_round_f32_to_i32_saturating(float 0x4004CCCCC0000000)
   %ok5 = icmp eq i32 %fl, -2
   %ok6 = icmp eq i32 %cl, 2
   %ok7 = icmp eq i32 %rn, 3

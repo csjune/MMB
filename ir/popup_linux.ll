@@ -52,7 +52,7 @@
 declare float @llvm.fabs.f32(float)
 declare ptr @memset(ptr, i32, i64)
 declare float @lml_fclamp(float, float, float)
-declare i32 @lml_round_i32(float)
+declare i32 @lml_round_f32_to_i32_saturating(float)
 declare i32 @lml_wstr_copy(ptr, i32, ptr)
 declare i32 @lml_wstr_eq(ptr, ptr)
 
@@ -850,7 +850,7 @@ d_smooth:
   %neg = fneg double %dyd
   %sc = fmul double %neg, 1.200000e+02
   %scf = fptrunc double %sc to float
-  %dsi = call i32 @lml_round_i32(float %scf)
+  %dsi = call i32 @lml_round_f32_to_i32_saturating(float %scf)
   br label %got_delta
 
 got_delta:
@@ -1174,7 +1174,7 @@ after_v:
 
   %lhp = getelementptr %struct.PopupPlacement, ptr %pl, i64 0, i32 4
   %lh = load float, ptr %lhp, align 4
-  %lhi = call i32 @lml_round_i32(float %lh)
+  %lhi = call i32 @lml_round_f32_to_i32_saturating(float %lh)
   store i32 348, ptr @g_popup_lw, align 4
   store float %lh, ptr @g_popup_lh, align 4
   call void @gtk_window_set_default_size(ptr %win, i32 348, i32 %lhi)
@@ -1226,7 +1226,7 @@ apply:
   %x = load i32, ptr %xp, align 4
   %y = load i32, ptr %yp, align 4
   %lh = load float, ptr %lhp, align 4
-  %lhi = call i32 @lml_round_i32(float %lh)
+  %lhi = call i32 @lml_round_f32_to_i32_saturating(float %lh)
   store float %lh, ptr @g_popup_lh, align 4
   %cnt = load i32, ptr @g_monitor_count, align 4
   call void @layout_compute(float %lh, i32 %cnt, ptr %layout)
