@@ -59,7 +59,7 @@ declare ptr @memset(ptr, i32, i64)
 @g_generation = dso_local global i64 0, align 8
 
 ; UTF-16 string constants for tooltip formatting
-@s_mmb_ver = private unnamed_addr constant [10 x i16] [i16 77, i16 77, i16 66, i16 32, i16 48, i16 46, i16 53, i16 46, i16 48, i16 0], align 2 ; "MMB 0.5.0"
+@s_mmb_ver = private unnamed_addr constant [10 x i16] [i16 77, i16 77, i16 66, i16 32, i16 48, i16 46, i16 54, i16 46, i16 48, i16 0], align 2 ; "MMB 0.6.0"
 @s_bright_prefix = private unnamed_addr constant [13 x i16] [i16 66, i16 114, i16 105, i16 103, i16 104, i16 116, i16 110, i16 101, i16 115, i16 115, i16 58, i16 32, i16 0], align 2 ; "Brightness: "
 @s_colon_sp = private unnamed_addr constant [3 x i16] [i16 58, i16 32, i16 0], align 2 ; ": "
 @s_pct = private unnamed_addr constant [2 x i16] [i16 37, i16 0], align 2 ; "%"

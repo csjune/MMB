@@ -199,8 +199,8 @@ declare i32 @usleep(i32)
 @w_12345 = private unnamed_addr constant [6 x i16] [i16 49, i16 50, i16 51, i16 52, i16 53, i16 0], align 2
 @w_surr = private unnamed_addr constant [4 x i16] [i16 65, i16 -10179, i16 -8704, i16 0], align 2
 @w_A = private unnamed_addr constant [2 x i16] [i16 65, i16 0], align 2
-@w_ver = private unnamed_addr constant [10 x i16] [i16 77, i16 77, i16 66, i16 32, i16 48, i16 46, i16 53, i16 46, i16 48, i16 0], align 2
-@w_tip1 = private unnamed_addr constant [26 x i16] [i16 77, i16 77, i16 66, i16 32, i16 48, i16 46, i16 53, i16 46, i16 48, i16 10, i16 66, i16 114, i16 105, i16 103, i16 104, i16 116, i16 110, i16 101, i16 115, i16 115, i16 58, i16 32, i16 55, i16 48, i16 37, i16 0], align 2
+@w_ver = private unnamed_addr constant [10 x i16] [i16 77, i16 77, i16 66, i16 32, i16 48, i16 46, i16 54, i16 46, i16 48, i16 0], align 2 ; "MMB 0.6.0"
+@w_tip1 = private unnamed_addr constant [26 x i16] [i16 77, i16 77, i16 66, i16 32, i16 48, i16 46, i16 54, i16 46, i16 48, i16 10, i16 66, i16 114, i16 105, i16 103, i16 104, i16 116, i16 110, i16 101, i16 115, i16 115, i16 58, i16 32, i16 55, i16 48, i16 37, i16 0], align 2 ; "MMB 0.6.0\nBrightness: 70%"
 @w_m1_id = private unnamed_addr constant [5 x i16] [i16 100, i16 100, i16 99, i16 49, i16 0], align 2
 @w_m2_id = private unnamed_addr constant [5 x i16] [i16 100, i16 100, i16 99, i16 50, i16 0], align 2
 @w_dell = private unnamed_addr constant [5 x i16] [i16 68, i16 101, i16 108, i16 108, i16 0], align 2
