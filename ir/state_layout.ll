@@ -159,9 +159,13 @@ entry:
   %flip2 = and i1 %d_neg, %r_pos
   %flipped = or i1 %flip1, %flip2
   %rem1 = select i1 %flipped, i32 0, i32 %rem0
-  %sum = add i32 %rem1, %delta
-  %steps = sdiv i32 %sum, 120
-  %new_rem = srem i32 %sum, 120
+  %r64 = sext i32 %rem1 to i64
+  %d64 = sext i32 %delta to i64
+  %sum = add i64 %r64, %d64
+  %steps64 = sdiv i64 %sum, 120
+  %rem64 = srem i64 %sum, 120
+  %steps = trunc i64 %steps64 to i32
+  %new_rem = trunc i64 %rem64 to i32
   store i32 %new_rem, ptr %rem_ptr, align 4
   ret i32 %steps
 }
@@ -594,21 +598,17 @@ check_equal:
   br label %eq_loop
 eq_loop:
   %ei = phi i32 [ 1, %check_equal ], [ %ei1, %eq_next ]
-  %all_eq = phi i1 [ true, %check_equal ], [ %all_eq1, %eq_next ]
   %edone = icmp sge i32 %ei, %count
-  br i1 %edone, label %eq_branch, label %eq_body
+  br i1 %edone, label %single_summary, label %eq_body
 eq_body:
   %eidx = zext i32 %ei to i64
   %ebp = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %eidx, i32 2
   %eb = load i32, ptr %ebp, align 4
   %same = icmp eq i32 %eb, %b0
-  %all_eq1 = and i1 %all_eq, %same
-  br label %eq_next
+  br i1 %same, label %eq_next, label %multi_summary
 eq_next:
   %ei1 = add i32 %ei, 1
   br label %eq_loop
-eq_branch:
-  br i1 %all_eq, label %single_summary, label %multi_summary
 single_summary:
   %a1 = call i32 @lml_wstr_append(ptr %dst128, i32 128, ptr @s_nl)
   %a2 = call i32 @lml_wstr_append(ptr %dst128, i32 128, ptr @s_bright_prefix)
@@ -1027,9 +1027,9 @@ calc:
   %ratio = fdiv float %d, %range
   %steps_f = fmul float %ratio, 2.000000e+01 ; * 100 / 5
   %snapped_i = call i32 @lml_round_f32_to_i32_saturating(float %steps_f)
-  %val = mul i32 %snapped_i, 5
-  %cl = call i32 @lml_iclamp(i32 %val, i32 0, i32 100)
-  ret i32 %cl
+  %cl_s = call i32 @lml_iclamp(i32 %snapped_i, i32 0, i32 20)
+  %val = mul i32 %cl_s, 5
+  ret i32 %val
 }
 
 define dso_local float @layout_scroll_for_thumb(float %thumb_top, ptr %sb) nounwind {
@@ -1271,13 +1271,13 @@ calc:
   %target_dur = select i1 %is_st, i64 30000, i64 10000
   %before_st = icmp ult i64 %now_ms, %st
   %now_eff = select i1 %before_st, i64 %st, i64 %now_ms
-  %deadline = add i64 %st, %target_dur
-  %past = icmp uge i64 %now_eff, %deadline
+  %elapsed = sub i64 %now_eff, %st
+  %past = icmp uge i64 %elapsed, %target_dur
   br i1 %past, label %ret1, label %diff
 ret1:
   ret i32 1
 diff:
-  %rem = sub i64 %deadline, %now_eff
+  %rem = sub i64 %target_dur, %elapsed
   %rem32 = trunc i64 %rem to i32
   ret i32 %rem32
 }

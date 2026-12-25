@@ -470,7 +470,7 @@ build_cmd:
   %si_flags = getelementptr i8, ptr %si, i64 60
   store i32 1, ptr %si_flags, align 4 ; STARTF_USESHOWWINDOW, wShowWindow=0 (SW_HIDE)
 
-  %cp = call i32 @CreateProcessW(ptr null, ptr %cmdline, ptr null, ptr null, i32 0, i32 134217728, ptr null, ptr null, ptr %si, ptr %pi) ; CREATE_NO_WINDOW
+  %cp = call i32 @CreateProcessW(ptr %exe, ptr %cmdline, ptr null, ptr null, i32 0, i32 134217728, ptr null, ptr null, ptr %si, ptr %pi) ; CREATE_NO_WINDOW
   %cp_ok = icmp ne i32 %cp, 0
   br i1 %cp_ok, label %wait_proc, label %report_fail
 wait_proc:
@@ -817,9 +817,11 @@ got_poll:
   %ptok = icmp ne i32 %okpt, 0
   br i1 %ptok, label %emit_poll, label %pnext
 emit_poll:
+  call void @EnterCriticalSection(ptr @g_mouse_cs)
   %old = load i64, ptr @g_mouse_latest_id, align 8
   %nid = add i64 %old, 1
   store i64 %nid, ptr @g_mouse_latest_id, align 8
+  call void @LeaveCriticalSection(ptr @g_mouse_cs)
   %px = load i32, ptr %pt, align 4
   %pyp = getelementptr %struct.Point, ptr %pt, i64 0, i32 1
   %py = load i32, ptr %pyp, align 4

@@ -767,9 +767,10 @@ scan:
   br i1 %more, label %scan, label %paint_light
 
 paint_light:
-  ; Third paint switches to light mode + different accent (verifies palette cache invalidation)
+  ; Third paint switches to light mode + different accent + null status (verifies palette cache invalidation & null status guard)
   store i32 0, ptr %r2, align 4        ; dark_mode = 0
   store i32 26560, ptr %r3, align 4    ; #0067C0
+  store ptr null, ptr %r7, align 8
   call void @render_paint(ptr %dc, i32 348, i32 148, float 9.600000e+01, ptr %layout, ptr %rs)
   %fl2 = call i32 @GdiFlush()
   br label %scan_light
@@ -890,6 +891,7 @@ define internal i1 @test_14_edge_cases() {
 entry:
   %layout = alloca %struct.PopupLayout, align 4
   %sbl = alloca %struct.ScrollbarLayout, align 4
+  %wrem = alloca i32, align 4
 
   ; 1. O(1) scroll math edge cases: 0, INT_MIN, INT_MAX, extreme steps & out-of-range current
   %s0 = call i32 @state_brightness_after_scroll(i32 37, i32 0)            ; 37
@@ -1008,6 +1010,32 @@ entry:
   %ok_sb2 = fcmp olt float %d_mid, 0x3F847AE140000000 ; 0.01
   %ok_sb3 = fcmp olt float %d_bot, 0x3F847AE140000000 ; 0.01
 
+  ; 5. layout_slider_value i32 mul wraparound, wheel_accumulate i32 overflow, req_next_timeout_ms u64 wrap
+  %sv_hi = call i32 @layout_slider_value(float 0x41C99999A0000000, float 0.0, float 2.000000e+01) ; 858993472.0 -> 100 (old wrapped to 64!)
+  %sv_lo = call i32 @layout_slider_value(float 0xC1C9999980000000, float 0.0, float 2.000000e+01) ; -858993408.0 -> 0 (old wrapped to 100!)
+  %ok_svh = icmp eq i32 %sv_hi, 100
+  %ok_svl = icmp eq i32 %sv_lo, 0
+
+  store i32 60, ptr %wrem, align 4
+  %wp_st = call i32 @wheel_accumulate(ptr %wrem, i32 2147483647) ; 17895697, rem=67
+  %wp_rm = load i32, ptr %wrem, align 4
+  store i32 -60, ptr %wrem, align 4
+  %wn_st = call i32 @wheel_accumulate(ptr %wrem, i32 -2147483648) ; -17895697, rem=-68
+  %wn_rm = load i32, ptr %wrem, align 4
+  %ok_wp = icmp eq i32 %wp_st, 17895697
+  %ok_wpr = icmp eq i32 %wp_rm, 67
+  %ok_wn = icmp eq i32 %wn_st, -17895697
+  %ok_wnr = icmp eq i32 %wn_rm, -68
+
+  call void @req_reset()
+  call void @req_track(i64 99, ptr null, i32 0)
+  call void @req_mark_started(i64 99, i64 -5) ; near UINT64_MAX
+  %tw1 = call i32 @req_next_timeout_ms(i64 -5) ; 10000 (old wrapped deadline -> 1!)
+  %tw2 = call i32 @req_next_timeout_ms(i64 -1) ; 9996
+  call void @req_reset()
+  %ok_tw1 = icmp eq i32 %tw1, 10000
+  %ok_tw2 = icmp eq i32 %tw2, 9996
+
   %g1 = and i1 %ok_s0, %ok_smin
   %g2 = and i1 %ok_smax, %ok_sneg
   %g3 = and i1 %ok_shi, %ok_sy
@@ -1017,14 +1045,22 @@ entry:
   %g7 = and i1 %ok_tn0, %ok_q6
   %g8 = and i1 %ok_sb0, %ok_sb1
   %g9 = and i1 %ok_sb2, %ok_sb3
+  %g10 = and i1 %ok_svh, %ok_svl
+  %g11 = and i1 %ok_wp, %ok_wpr
+  %g12 = and i1 %ok_wn, %ok_wnr
+  %g13 = and i1 %ok_tw1, %ok_tw2
   %ga = and i1 %g1, %g2
   %gb = and i1 %g3, %g4
   %gc = and i1 %g5, %g6
   %gd = and i1 %g7, %g8
+  %ge = and i1 %g9, %g10
+  %gf = and i1 %g11, %g12
   %gab = and i1 %ga, %gb
   %gcd = and i1 %gc, %gd
+  %gef = and i1 %ge, %gf
   %g18 = and i1 %gab, %gcd
-  %res = and i1 %g18, %g9
+  %g19 = and i1 %g18, %gef
+  %res = and i1 %g19, %g13
   ret i1 %res
 }
 

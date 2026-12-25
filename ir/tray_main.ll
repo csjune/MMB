@@ -251,6 +251,13 @@ mark_post:
   store i32 1, ptr @g_wake_posted, align 4
   call void @LeaveCriticalSection(ptr @g_wake_cs)
   %pm = call i32 @PostMessageW(ptr %hwnd, i32 32770, i64 0, i64 0) ; WM_APP + 2
+  %pm_fail = icmp eq i32 %pm, 0
+  br i1 %pm_fail, label %reset_post, label %done
+
+reset_post:
+  call void @EnterCriticalSection(ptr @g_wake_cs)
+  store i32 0, ptr @g_wake_posted, align 4
+  call void @LeaveCriticalSection(ptr @g_wake_cs)
   br label %done
 
 unlock_nopost:
@@ -430,14 +437,21 @@ define internal i64 @tray_wnd_proc(ptr %hwnd, i32 %msg, i64 %wparam, i64 %lparam
 entry:
   %tip_tmp = alloca [128 x i16], align 2
   switch i32 %msg, label %chk_tb [
-    i32 32770, label %m_wake    ; WM_APP + 2
-    i32 32771, label %m_release ; WM_APP + 3
-    i32 275,   label %m_timer   ; WM_TIMER
-    i32 32769, label %m_tray    ; WM_APP + 1
-    i32 16,    label %m_quit    ; WM_CLOSE
-    i32 22,    label %m_endsess ; WM_ENDSESSION
-    i32 2,     label %ret0      ; WM_DESTROY
+    i32 32770, label %m_wake      ; WM_APP + 2
+    i32 32771, label %m_release   ; WM_APP + 3
+    i32 275,   label %m_timer     ; WM_TIMER
+    i32 32769, label %m_tray      ; WM_APP + 1
+    i32 800,   label %m_theme_msg ; WM_DWMCOLORIZATIONCOLORCHANGED
+    i32 26,    label %m_theme_msg ; WM_SETTINGCHANGE
+    i32 16,    label %m_quit      ; WM_CLOSE
+    i32 22,    label %m_endsess   ; WM_ENDSESSION
+    i32 2,     label %ret0        ; WM_DESTROY
   ]
+
+m_theme_msg:
+  %tdm = call i32 @lml_theme_system_dark()
+  call void @app_apply_windows_theme(i32 %tdm)
+  br label %def
 
 m_endsess:
   %ending = icmp ne i64 %wparam, 0
@@ -757,7 +771,7 @@ done:
   ret void
 }
 
-define internal void @app_handle_apply_report(ptr %outcomes, i32 %count) nounwind {
+define internal i32 @app_handle_apply_report(ptr %outcomes, i32 %count) nounwind {
 entry:
   %errs = call i32 @state_reconcile_apply(ptr %outcomes, i32 %count)
   call void @app_sync_monitor_views()
@@ -765,10 +779,10 @@ entry:
   br i1 %has_err, label %set_err, label %set_ok
 set_ok:
   call void @app_set_status(ptr @w_empty)
-  ret void
+  ret i32 0
 set_err:
   call void @app_set_status(ptr @w_st_br_fail)
-  ret void
+  ret i32 %errs
 }
 
 define internal void @app_finish_worker_request(i64 %req_id) nounwind {
@@ -883,10 +897,11 @@ do_ref_ar:
   %acntp = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 4
   %acnt = load i32, ptr %acntp, align 4
   %outs = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 5, i64 0
-  call void @app_handle_apply_report(ptr %outs, i32 %acnt)
+  %aerrs = call i32 @app_handle_apply_report(ptr %outs, i32 %acnt)
   br label %chk_rok
 
 chk_rok:
+  %apply_errs = phi i32 [ 0, %proc_ref ], [ %aerrs, %do_ref_ar ]
   %rokp = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 6
   %rok = load i32, ptr %rokp, align 4
   %ok_r = icmp ne i32 %rok, 0
@@ -903,7 +918,9 @@ ref_ok:
   %wcp = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 9
   %wc = load i32, ptr %wcp, align 4
   %has_w = icmp sgt i32 %wc, 0
-  %st_msg = select i1 %has_w, ptr @w_st_ref_warn, ptr @w_empty
+  %has_ae = icmp sgt i32 %apply_errs, 0
+  %st_no_w = select i1 %has_ae, ptr @w_st_br_fail, ptr @w_empty
+  %st_msg = select i1 %has_w, ptr @w_st_ref_warn, ptr %st_no_w
   call void @app_set_status(ptr %st_msg)
   br label %ref_after
 
@@ -931,7 +948,7 @@ ev_applied:
   %acntp2 = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 4
   %acnt2 = load i32, ptr %acntp2, align 4
   %outs2 = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 5, i64 0
-  call void @app_handle_apply_report(ptr %outs2, i32 %acnt2)
+  %ae2 = call i32 @app_handle_apply_report(ptr %outs2, i32 %acnt2)
   call void @app_finish_worker_request(i64 %req_id)
   br label %free_ev
 

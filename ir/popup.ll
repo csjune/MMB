@@ -1533,6 +1533,28 @@ clamp_and_inv:
   %lh = load float, ptr @g_popup_lh, align 4
   call void @layout_compute(float %lh, i32 %cnt, ptr %layout)
   call void @popup_clamp_scroll(ptr %layout)
+  %msp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 9
+  %ms = load float, ptr %msp, align 4
+  %no_sb = fcmp ole float %ms, 5.000000e-01
+  br i1 %no_sb, label %chk_sb_prs, label %do_inv
+chk_sb_prs:
+  %pk_sb = load i32, ptr @g_popup_prs_k, align 4
+  %is_psb = icmp eq i32 %pk_sb, 3
+  br i1 %is_psb, label %clr_psb, label %chk_sb_hov
+clr_psb:
+  store i32 0, ptr @g_popup_prs_k, align 4
+  store i32 0, ptr @g_popup_prs_i, align 4
+  %rc_sb = call i32 @ReleaseCapture()
+  br label %chk_sb_hov
+chk_sb_hov:
+  %hk_sb = load i32, ptr @g_popup_hov_k, align 4
+  %is_hsb = icmp eq i32 %hk_sb, 3
+  br i1 %is_hsb, label %clr_hsb, label %do_inv
+clr_hsb:
+  store i32 0, ptr @g_popup_hov_k, align 4
+  store i32 0, ptr @g_popup_hov_i, align 4
+  br label %do_inv
+do_inv:
   call void @popup_invalidate()
   br label %done
 done:
@@ -1563,14 +1585,25 @@ entry:
 upd:
   store i32 %refreshing, ptr @g_popup_refreshing, align 4
   %is_rf = icmp ne i32 %refreshing, 0
+  br i1 %is_rf, label %chk_prs, label %inv
+chk_prs:
   %pk = load i32, ptr @g_popup_prs_k, align 4
   %had_p = icmp ne i32 %pk, 0
-  %rel = and i1 %is_rf, %had_p
-  br i1 %rel, label %do_rel, label %inv
+  br i1 %had_p, label %do_rel, label %chk_hov
 do_rel:
   store i32 0, ptr @g_popup_prs_k, align 4
   store i32 0, ptr @g_popup_prs_i, align 4
   %rc = call i32 @ReleaseCapture()
+  br label %chk_hov
+chk_hov:
+  %hk = load i32, ptr @g_popup_hov_k, align 4
+  %h_sl = icmp eq i32 %hk, 1
+  %h_sb = icmp eq i32 %hk, 3
+  %clr_h = or i1 %h_sl, %h_sb
+  br i1 %clr_h, label %do_clrh, label %inv
+do_clrh:
+  store i32 0, ptr @g_popup_hov_k, align 4
+  store i32 0, ptr @g_popup_hov_i, align 4
   br label %inv
 inv:
   call void @popup_invalidate()

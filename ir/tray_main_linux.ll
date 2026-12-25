@@ -116,7 +116,6 @@ declare void @popup_set_status(ptr)
 
 ; POSIX pthread & GTK3 / GLib / GIO
 declare i32 @pthread_mutex_init(ptr, ptr)
-declare i32 @pthread_mutex_destroy(ptr)
 declare i32 @pthread_mutex_lock(ptr)
 declare i32 @pthread_mutex_unlock(ptr)
 declare i32 @gtk_init_check(ptr, ptr)
@@ -142,7 +141,6 @@ declare void @g_object_unref(ptr)
 @s_cmd_toggle = private unnamed_addr constant [7 x i8] c"toggle\00", align 1
 @s_cmd_quit = private unnamed_addr constant [5 x i8] c"quit\00", align 1
 @s_arg_quit = private unnamed_addr constant [7 x i8] c"--quit\00", align 1
-@s_arg_toggle = private unnamed_addr constant [9 x i8] c"--toggle\00", align 1
 @s_menu_toggle = private unnamed_addr constant [10 x i8] c"Show/Hide\00", align 1
 @s_menu_quit = private unnamed_addr constant [5 x i8] c"Quit\00", align 1
 
@@ -213,6 +211,11 @@ entry:
 
 push:
   %lk = call i32 @pthread_mutex_lock(ptr @g_wake_mtx)
+  %rdy2 = load atomic i32, ptr @g_wake_ready acquire, align 4
+  %still_ok = icmp ne i32 %rdy2, 0
+  br i1 %still_ok, label %chk_full, label %unlock_only
+
+chk_full:
   %h = load i32, ptr @g_wake_head, align 4
   %t = load i32, ptr @g_wake_tail, align 4
   %t1 = add i32 %t, 1
@@ -242,7 +245,14 @@ do_arm:
   store i32 1, ptr @g_wake_idle_armed, align 4
   %ul1 = call i32 @pthread_mutex_unlock(ptr @g_wake_mtx)
   %gid = call i32 @g_idle_add(ptr @on_wake_idle, ptr null)
-  ret void
+  %gid_fail = icmp eq i32 %gid, 0
+  br i1 %gid_fail, label %reset_arm, label %done
+
+reset_arm:
+  %lk_r = call i32 @pthread_mutex_lock(ptr @g_wake_mtx)
+  store i32 0, ptr @g_wake_idle_armed, align 4
+  %ul_r = call i32 @pthread_mutex_unlock(ptr @g_wake_mtx)
+  br label %done
 
 unlock_only:
   %ul2 = call i32 @pthread_mutex_unlock(ptr @g_wake_mtx)
@@ -567,7 +577,7 @@ done:
   ret void
 }
 
-define internal void @app_handle_apply_report(ptr %outcomes, i32 %count) nounwind {
+define internal i32 @app_handle_apply_report(ptr %outcomes, i32 %count) nounwind {
 entry:
   %errs = call i32 @state_reconcile_apply(ptr %outcomes, i32 %count)
   call void @app_sync_monitor_views()
@@ -575,10 +585,10 @@ entry:
   br i1 %has_err, label %set_err, label %set_ok
 set_ok:
   call void @app_set_status(ptr @w_empty)
-  ret void
+  ret i32 0
 set_err:
   call void @app_set_status(ptr @w_st_br_fail)
-  ret void
+  ret i32 %errs
 }
 
 define internal void @app_finish_worker_request(i64 %req_id) nounwind {
@@ -693,10 +703,11 @@ do_ref_ar:
   %acntp = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 4
   %acnt = load i32, ptr %acntp, align 4
   %outs = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 5, i64 0
-  call void @app_handle_apply_report(ptr %outs, i32 %acnt)
+  %aerrs = call i32 @app_handle_apply_report(ptr %outs, i32 %acnt)
   br label %chk_rok
 
 chk_rok:
+  %apply_errs = phi i32 [ 0, %proc_ref ], [ %aerrs, %do_ref_ar ]
   %rokp = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 6
   %rok = load i32, ptr %rokp, align 4
   %ok_r = icmp ne i32 %rok, 0
@@ -713,7 +724,9 @@ ref_ok:
   %wcp = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 9
   %wc = load i32, ptr %wcp, align 4
   %has_w = icmp sgt i32 %wc, 0
-  %st_msg = select i1 %has_w, ptr @w_st_ref_warn, ptr @w_empty
+  %has_ae = icmp sgt i32 %apply_errs, 0
+  %st_no_w = select i1 %has_ae, ptr @w_st_br_fail, ptr @w_empty
+  %st_msg = select i1 %has_w, ptr @w_st_ref_warn, ptr %st_no_w
   call void @app_set_status(ptr %st_msg)
   br label %ref_after
 
@@ -741,7 +754,7 @@ ev_applied:
   %acntp2 = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 4
   %acnt2 = load i32, ptr %acntp2, align 4
   %outs2 = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 5, i64 0
-  call void @app_handle_apply_report(ptr %outs2, i32 %acnt2)
+  %ae2 = call i32 @app_handle_apply_report(ptr %outs2, i32 %acnt2)
   call void @app_finish_worker_request(i64 %req_id)
   br label %free_ev
 
@@ -935,16 +948,11 @@ chk_cli:
   %a1 = load ptr, ptr %a1p, align 8
   %is_q = call i32 @lml_str_eq(ptr %a1, ptr @s_arg_quit)
   %qb = icmp ne i32 %is_q, 0
-  br i1 %qb, label %send_quit, label %chk_tog_arg
+  br i1 %qb, label %send_quit, label %try_existing
 
 send_quit:
   %sq = call i32 @lml_linux_ipc_try_send(ptr @s_app_id, ptr @s_cmd_quit)
   ret i32 0
-
-chk_tog_arg:
-  %is_t = call i32 @lml_str_eq(ptr %a1, ptr @s_arg_toggle)
-  %tb = icmp ne i32 %is_t, 0
-  br i1 %tb, label %try_existing, label %try_existing
 
 try_existing:
   %sent = call i32 @lml_linux_ipc_try_send(ptr @s_app_id, ptr @s_cmd_toggle)
@@ -1037,8 +1045,10 @@ start_mon:
   ; 7. Run GTK main loop
   call void @gtk_main()
 
-  ; 8. Clean shutdown
+  ; 8. Clean shutdown (synchronize wake disable under mutex; keep mutex alive until exit)
+  %lk_sd = call i32 @pthread_mutex_lock(ptr @g_wake_mtx)
   store atomic i32 0, ptr @g_wake_ready release, align 4
+  %ul_sd = call i32 @pthread_mutex_unlock(ptr @g_wake_mtx)
   call void @stop_monitor_timer()
   call void @popup_destroy_now()
   call void @monitor_worker_stop()
@@ -1081,7 +1091,6 @@ rm_iw:
 cls_ipc:
   %ifd = load i32, ptr @g_ipc_fd, align 4
   call void @lml_linux_ipc_close(i32 %ifd, ptr @g_ipc_sock)
-  %md = call i32 @pthread_mutex_destroy(ptr @g_wake_mtx)
   br label %ret_ok
 
 ret_ok:

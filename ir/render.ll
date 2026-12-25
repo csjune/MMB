@@ -873,6 +873,10 @@ entry:
   ; Optional status/error text on left of footer
   %stp = getelementptr %struct.RenderState, ptr %state, i64 0, i32 7
   %st_str = load ptr, ptr %stp, align 8
+  %has_p = icmp ne ptr %st_str, null
+  br i1 %has_p, label %chk_st_len, label %draw_icons
+
+chk_st_len:
   %st_len = call i32 @lml_wstr_len(ptr %st_str)
   %has_st = icmp sgt i32 %st_len, 0
   br i1 %has_st, label %draw_st, label %draw_icons

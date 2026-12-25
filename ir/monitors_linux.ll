@@ -920,6 +920,11 @@ do_write:
   %lp = getelementptr %struct.LmlByteBuf, ptr %nbuf, i64 0, i32 1
   %ds = load ptr, ptr %dp, align 8
   %dl = load i32, ptr %lp, align 4
+  %ok_b1 = icmp ne i32 %bp, 0
+  %ok_b2 = icmp sgt i32 %dl, 0
+  %ok_b = and i1 %ok_b1, %ok_b2
+  br i1 %ok_b, label %write_fd, label %fail_buf
+write_fd:
   %dl64 = sext i32 %dl to i64
   %nw = call i64 @write(i32 %fd, ptr %ds, i64 %dl64)
   %cl = call i32 @close(i32 %fd)
@@ -927,6 +932,10 @@ do_write:
   %wok = icmp eq i64 %nw, %dl64
   %r = zext i1 %wok to i32
   ret i32 %r
+fail_buf:
+  %cl_f = call i32 @close(i32 %fd)
+  call void @lml_buf_free(ptr %nbuf)
+  br label %ret0
 ret0:
   ret i32 0
 }
@@ -934,6 +943,86 @@ ret0:
 ; ============================================================================
 ; Backend 3: Direct Linux DDC/CI over /dev/i2c-* (VCP 0x10 Luminance)
 ; ============================================================================
+
+; Validates an 11-byte VESA DDC/CI VCP 0x10 reply packet and extracts cur/max.
+; Exported for unit tests. Returns 1 on valid reply, 0 otherwise.
+define dso_local i32 @mon_ddc_parse_vcp10_reply(ptr %rsp, i32 %len, ptr %out_cur, ptr %out_max) nounwind {
+entry:
+  %ok1 = icmp ne ptr %rsp, null
+  %ok2 = icmp sge i32 %len, 11
+  %ok = and i1 %ok1, %ok2
+  br i1 %ok, label %chk_rsp, label %ret0
+
+chk_rsp:
+  ; [0x6E, 0x88, 0x02, result(0), vcp(0x10), type, mh, ml, sh, sl, chk]
+  %b0 = load i8, ptr %rsp, align 1
+  %p1 = getelementptr i8, ptr %rsp, i64 1
+  %p2 = getelementptr i8, ptr %rsp, i64 2
+  %p3 = getelementptr i8, ptr %rsp, i64 3
+  %p4 = getelementptr i8, ptr %rsp, i64 4
+  %p5 = getelementptr i8, ptr %rsp, i64 5
+  %b1 = load i8, ptr %p1, align 1
+  %b2 = load i8, ptr %p2, align 1
+  %b3 = load i8, ptr %p3, align 1
+  %b4 = load i8, ptr %p4, align 1
+  %b5 = load i8, ptr %p5, align 1
+  %m0 = icmp eq i8 %b0, 110  ; 0x6E
+  %m1 = icmp eq i8 %b1, -120 ; 0x88 (8 payload bytes)
+  %m2 = icmp eq i8 %b2, 2
+  %m3 = icmp eq i8 %b3, 0
+  %m4 = icmp eq i8 %b4, 16   ; 0x10
+  %ma = and i1 %m0, %m1
+  %mb = and i1 %m2, %m3
+  %mab = and i1 %ma, %mb
+  %hdr_ok = and i1 %mab, %m4
+  br i1 %hdr_ok, label %parse_val, label %ret0
+
+parse_val:
+  %p6 = getelementptr i8, ptr %rsp, i64 6
+  %p7 = getelementptr i8, ptr %rsp, i64 7
+  %p8 = getelementptr i8, ptr %rsp, i64 8
+  %p9 = getelementptr i8, ptr %rsp, i64 9
+  %p10 = getelementptr i8, ptr %rsp, i64 10
+  %mh = load i8, ptr %p6, align 1
+  %ml = load i8, ptr %p7, align 1
+  %sh = load i8, ptr %p8, align 1
+  %slb = load i8, ptr %p9, align 1
+  %b10 = load i8, ptr %p10, align 1
+  ; VESA DDC/CI reply checksum: 0x50 ^ b0 ^ b1 ^ ... ^ b10 == 0
+  %x0 = xor i8 80, %b0
+  %x1 = xor i8 %x0, %b1
+  %x2 = xor i8 %x1, %b2
+  %x3 = xor i8 %x2, %b3
+  %x4 = xor i8 %x3, %b4
+  %x5 = xor i8 %x4, %b5
+  %x6 = xor i8 %x5, %mh
+  %x7 = xor i8 %x6, %ml
+  %x8 = xor i8 %x7, %sh
+  %x9 = xor i8 %x8, %slb
+  %x10 = xor i8 %x9, %b10
+  %chk_ok = icmp eq i8 %x10, 0
+  br i1 %chk_ok, label %decode_val, label %ret0
+
+decode_val:
+  %mhi = zext i8 %mh to i32
+  %mli = zext i8 %ml to i32
+  %shi = zext i8 %sh to i32
+  %sli = zext i8 %slb to i32
+  %mh8 = shl i32 %mhi, 8
+  %mx = or i32 %mh8, %mli
+  %sh8 = shl i32 %shi, 8
+  %cur = or i32 %sh8, %sli
+  %pos = icmp sgt i32 %mx, 0
+  br i1 %pos, label %good, label %ret0
+
+good:
+  store i32 %cur, ptr %out_cur, align 4
+  store i32 %mx, ptr %out_max, align 4
+  ret i32 1
+
+ret0:
+  ret i32 0
+}
 
 define internal i32 @ddc_i2c_get_vcp10(i32 %fd, ptr %out_cur, ptr %out_max) nounwind {
 entry:
@@ -967,73 +1056,14 @@ wait_rd:
   %z = call ptr @memset(ptr %rsp, i32 0, i64 12)
   %nr = call i64 @read(i32 %fd, ptr %rsp, i64 11)
   %rok = icmp eq i64 %nr, 11
-  br i1 %rok, label %chk_rsp, label %retry
+  br i1 %rok, label %parse_rsp, label %retry
 
-chk_rsp:
-  ; [0x6E, 0x88, 0x02, result(0), vcp(0x10), type, mh, ml, sh, sl, chk]
-  %b0 = load i8, ptr %rsp, align 1
-  %p1 = getelementptr [12 x i8], ptr %rsp, i64 0, i64 1
-  %p2 = getelementptr [12 x i8], ptr %rsp, i64 0, i64 2
-  %p3 = getelementptr [12 x i8], ptr %rsp, i64 0, i64 3
-  %p4 = getelementptr [12 x i8], ptr %rsp, i64 0, i64 4
-  %p5 = getelementptr [12 x i8], ptr %rsp, i64 0, i64 5
-  %b1 = load i8, ptr %p1, align 1
-  %b2 = load i8, ptr %p2, align 1
-  %b3 = load i8, ptr %p3, align 1
-  %b4 = load i8, ptr %p4, align 1
-  %b5 = load i8, ptr %p5, align 1
-  %m0 = icmp eq i8 %b0, 110  ; 0x6E
-  %m1 = icmp eq i8 %b1, -120 ; 0x88 (8 payload bytes)
-  %m2 = icmp eq i8 %b2, 2
-  %m3 = icmp eq i8 %b3, 0
-  %m4 = icmp eq i8 %b4, 16   ; 0x10
-  %ma = and i1 %m0, %m1
-  %mb = and i1 %m2, %m3
-  %mab = and i1 %ma, %mb
-  %hdr_ok = and i1 %mab, %m4
-  br i1 %hdr_ok, label %parse_val, label %retry
+parse_rsp:
+  %pok = call i32 @mon_ddc_parse_vcp10_reply(ptr %rsp, i32 11, ptr %out_cur, ptr %out_max)
+  %p_good = icmp ne i32 %pok, 0
+  br i1 %p_good, label %ret1, label %retry
 
-parse_val:
-  %p6 = getelementptr [12 x i8], ptr %rsp, i64 0, i64 6
-  %p7 = getelementptr [12 x i8], ptr %rsp, i64 0, i64 7
-  %p8 = getelementptr [12 x i8], ptr %rsp, i64 0, i64 8
-  %p9 = getelementptr [12 x i8], ptr %rsp, i64 0, i64 9
-  %p10 = getelementptr [12 x i8], ptr %rsp, i64 0, i64 10
-  %mh = load i8, ptr %p6, align 1
-  %ml = load i8, ptr %p7, align 1
-  %sh = load i8, ptr %p8, align 1
-  %slb = load i8, ptr %p9, align 1
-  %b10 = load i8, ptr %p10, align 1
-  ; VESA DDC/CI reply checksum: 0x50 ^ b0 ^ b1 ^ ... ^ b10 == 0
-  %x0 = xor i8 80, %b0
-  %x1 = xor i8 %x0, %b1
-  %x2 = xor i8 %x1, %b2
-  %x3 = xor i8 %x2, %b3
-  %x4 = xor i8 %x3, %b4
-  %x5 = xor i8 %x4, %b5
-  %x6 = xor i8 %x5, %mh
-  %x7 = xor i8 %x6, %ml
-  %x8 = xor i8 %x7, %sh
-  %x9 = xor i8 %x8, %slb
-  %x10 = xor i8 %x9, %b10
-  %chk_ok = icmp eq i8 %x10, 0
-  br i1 %chk_ok, label %decode_val, label %retry
-
-decode_val:
-  %mhi = zext i8 %mh to i32
-  %mli = zext i8 %ml to i32
-  %shi = zext i8 %sh to i32
-  %sli = zext i8 %slb to i32
-  %mh8 = shl i32 %mhi, 8
-  %mx = or i32 %mh8, %mli
-  %sh8 = shl i32 %shi, 8
-  %cur = or i32 %sh8, %sli
-  %pos = icmp sgt i32 %mx, 0
-  br i1 %pos, label %good, label %retry
-
-good:
-  store i32 %cur, ptr %out_cur, align 4
-  store i32 %mx, ptr %out_max, align 4
+ret1:
   ret i32 1
 
 retry:
@@ -1306,6 +1336,14 @@ entry:
   store ptr null, ptr %sess, align 8
   %sz_res = ptrtoint ptr getelementptr (%struct.DiscoveryResult, ptr null, i64 1) to i64
   %res = call ptr @lml_alloc_zero(i64 %sz_res)
+  %res_ok = icmp ne ptr %res, null
+  br i1 %res_ok, label %run_disc, label %oom_ret
+
+oom_ret:
+  store i32 0, ptr %out_count, align 4
+  ret i32 0
+
+run_disc:
   call void @discover_all(ptr %sess, ptr %res)
 
   %cntp = getelementptr %struct.DiscoveryResult, ptr %res, i64 0, i32 0
@@ -1317,7 +1355,7 @@ entry:
   br i1 %has, label %copy_loop, label %cleanup
 
 copy_loop:
-  %i = phi i32 [ 0, %entry ], [ %i1, %copy_loop ]
+  %i = phi i32 [ 0, %run_disc ], [ %i1, %copy_loop ]
   %i64 = zext i32 %i to i64
   %hw = getelementptr %struct.DiscoveryResult, ptr %res, i64 0, i32 3, i64 %i64
   %sid = getelementptr %struct.HwMonitorLinux, ptr %hw, i64 0, i32 0, i64 0
@@ -1350,13 +1388,25 @@ define internal void @worker_do_refresh(ptr %st, ptr %ev) nounwind {
 entry:
   %sz_res = ptrtoint ptr getelementptr (%struct.DiscoveryResult, ptr null, i64 1) to i64
   %res = call ptr @lml_alloc_zero(i64 %sz_res)
+  %res_ok = icmp ne ptr %res, null
+  br i1 %res_ok, label %run_disc, label %fail_oom
+
+fail_oom:
+  %ev_rokp0 = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 6
+  store i32 0, ptr %ev_rokp0, align 4
+  %ev_err0 = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 10, i64 0
+  %ce0 = call i32 @lml_wstr_copy(ptr %ev_err0, i32 160, ptr @w_err_disc)
+  ret void
+
+run_disc:
   %sess_slot = getelementptr %struct.WorkerState, ptr %st, i64 0, i32 2
   call void @discover_all(ptr %sess_slot, ptr %res)
 
   %cntp = getelementptr %struct.DiscoveryResult, ptr %res, i64 0, i32 0
   %wp = getelementptr %struct.DiscoveryResult, ptr %res, i64 0, i32 1
   %okp = getelementptr %struct.DiscoveryResult, ptr %res, i64 0, i32 2
-  %cnt = load i32, ptr %cntp, align 4
+  %cnt0 = load i32, ptr %cntp, align 4
+  %cnt = call i32 @lml_iclamp(i32 %cnt0, i32 0, i32 16)
   %warns = load i32, ptr %wp, align 4
   %any_ok = load i32, ptr %okp, align 4
   %ok_b = icmp ne i32 %any_ok, 0
@@ -1371,9 +1421,17 @@ commit:
   %gen1 = add i64 %gen0, 1
   store i64 %gen1, ptr %st_genp, align 8
   store i32 %cnt, ptr %st_cntp, align 4
-  %sz_all = ptrtoint ptr getelementptr ([16 x %struct.HwMonitorLinux], ptr null, i64 1) to i64
-  %mc = call ptr @memcpy(ptr %st_mons, ptr %src_mons, i64 %sz_all)
+  %has = icmp sgt i32 %cnt, 0
+  br i1 %has, label %copy_mons, label %fill_ev
 
+copy_mons:
+  %sz_one = ptrtoint ptr getelementptr (%struct.HwMonitorLinux, ptr null, i64 1) to i64
+  %c64 = zext i32 %cnt to i64
+  %cp_bytes = mul i64 %sz_one, %c64
+  %mc = call ptr @memcpy(ptr %st_mons, ptr %src_mons, i64 %cp_bytes)
+  br label %fill_ev
+
+fill_ev:
   %ev_genp = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 2
   %ev_rokp = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 6
   %ev_scp = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 7
@@ -1382,11 +1440,10 @@ commit:
   store i32 1, ptr %ev_rokp, align 4
   store i32 %cnt, ptr %ev_scp, align 4
   store i32 %warns, ptr %ev_wcp, align 4
-  %has = icmp sgt i32 %cnt, 0
   br i1 %has, label %snap_loop, label %done
 
 snap_loop:
-  %i = phi i32 [ 0, %commit ], [ %i1, %snap_loop ]
+  %i = phi i32 [ 0, %fill_ev ], [ %i1, %snap_loop ]
   %i64 = zext i32 %i to i64
   %hw = getelementptr %struct.WorkerState, ptr %st, i64 0, i32 4, i64 %i64
   %sid = getelementptr %struct.HwMonitorLinux, ptr %hw, i64 0, i32 0, i64 0
@@ -1449,15 +1506,25 @@ define internal ptr @ddc_apply_job_proc(ptr %arg) nounwind {
 entry:
   %hwp = getelementptr %struct.DdcApplyJob, ptr %arg, i64 0, i32 0
   %reqp = getelementptr %struct.DdcApplyJob, ptr %arg, i64 0, i32 1
+  %prvp = getelementptr %struct.DdcApplyJob, ptr %arg, i64 0, i32 2
   %okp = getelementptr %struct.DdcApplyJob, ptr %arg, i64 0, i32 3
   %hw = load ptr, ptr %hwp, align 8
   %ureq = load i32, ptr %reqp, align 4
+  %brp = getelementptr %struct.HwMonitorLinux, ptr %hw, i64 0, i32 6
+  %cur_br = load i32, ptr %brp, align 4
+  store i32 %cur_br, ptr %prvp, align 4
   %mxp = getelementptr %struct.HwMonitorLinux, ptr %hw, i64 0, i32 5
   %mx = load i32, ptr %mxp, align 4
   %raw = call i32 @mon_percent_to_raw(i32 %ureq, i32 0, i32 %mx)
   %pa = getelementptr %struct.HwMonitorLinux, ptr %hw, i64 0, i32 2, i64 0
   %ok_d = call i32 @ddc_i2c_set_vcp10(ptr %pa, i32 %raw)
   store i32 %ok_d, ptr %okp, align 4
+  %good = icmp ne i32 %ok_d, 0
+  br i1 %good, label %upd_br, label %done
+upd_br:
+  store i32 %ureq, ptr %brp, align 4
+  br label %done
+done:
   ret ptr null
 }
 
@@ -1476,6 +1543,7 @@ entry:
 loop:
   %i = phi i32 [ 0, %entry ], [ %i1, %next ]
   %ddc_n = phi i32 [ 0, %entry ], [ %ddc_next, %next ]
+  %has_dup = phi i1 [ false, %entry ], [ %dup_next, %next ]
   %i64 = zext i32 %i to i64
   %u = getelementptr %struct.BrightnessUpdate, ptr %updates, i64 %i64
   %ugp = getelementptr %struct.BrightnessUpdate, ptr %u, i64 0, i32 0
@@ -1552,6 +1620,26 @@ record_hw:
   br label %next
 
 queue_ddc:
+  %has_prev_d = icmp sgt i32 %ddc_n, 0
+  %no_dup_yet = xor i1 %has_dup, true
+  %chk_dup = and i1 %has_prev_d, %no_dup_yet
+  br i1 %chk_dup, label %dup_loop, label %store_ddc_job
+
+dup_loop:
+  %dk = phi i32 [ 0, %queue_ddc ], [ %dk1, %dup_next_it ]
+  %dk64 = zext i32 %dk to i64
+  %dhwp = getelementptr [16 x %struct.DdcApplyJob], ptr %jobs, i64 0, i64 %dk64, i32 0
+  %dhw = load ptr, ptr %dhwp, align 8
+  %same_hw = icmp eq ptr %dhw, %hw
+  br i1 %same_hw, label %store_ddc_job, label %dup_next_it
+
+dup_next_it:
+  %dk1 = add i32 %dk, 1
+  %dmore = icmp slt i32 %dk1, %ddc_n
+  br i1 %dmore, label %dup_loop, label %store_ddc_job
+
+store_ddc_job:
+  %dup_after = phi i1 [ %has_dup, %queue_ddc ], [ true, %dup_loop ], [ false, %dup_next_it ]
   %d64 = zext i32 %ddc_n to i64
   %jp = getelementptr [16 x %struct.DdcApplyJob], ptr %jobs, i64 0, i64 %d64
   %j_hw = getelementptr %struct.DdcApplyJob, ptr %jp, i64 0, i32 0
@@ -1568,7 +1656,8 @@ queue_ddc:
   br label %next
 
 next:
-  %ddc_next = phi i32 [ %ddc_n, %stale ], [ %ddc_n, %missing ], [ %ddc_n, %record_hw ], [ %ddc_inc, %queue_ddc ]
+  %ddc_next = phi i32 [ %ddc_n, %stale ], [ %ddc_n, %missing ], [ %ddc_n, %record_hw ], [ %ddc_inc, %store_ddc_job ]
+  %dup_next = phi i1 [ %has_dup, %stale ], [ %has_dup, %missing ], [ %has_dup, %record_hw ], [ %dup_after, %store_ddc_job ]
   %i1 = add i32 %i, 1
   %more = icmp slt i32 %i1, %ucnt
   br i1 %more, label %loop, label %run_ddc
@@ -1579,15 +1668,21 @@ run_ddc:
 
 chk_par:
   %multi = icmp sgt i32 %ddc_next, 1
-  br i1 %multi, label %spawn_loop, label %single_ddc
+  %no_dup = xor i1 %dup_next, true
+  %do_par = and i1 %multi, %no_dup
+  br i1 %do_par, label %spawn_loop, label %seq_ddc
 
-single_ddc:
-  %j0 = getelementptr [16 x %struct.DdcApplyJob], ptr %jobs, i64 0, i64 0
-  %sr0 = call ptr @ddc_apply_job_proc(ptr %j0)
-  br label %collect_ddc
+seq_ddc:
+  %sq = phi i32 [ 0, %chk_par ], [ %sq1, %seq_ddc ]
+  %sq64 = zext i32 %sq to i64
+  %jsq = getelementptr [16 x %struct.DdcApplyJob], ptr %jobs, i64 0, i64 %sq64
+  %srq = call ptr @ddc_apply_job_proc(ptr %jsq)
+  %sq1 = add i32 %sq, 1
+  %sqmore = icmp slt i32 %sq1, %ddc_next
+  br i1 %sqmore, label %seq_ddc, label %collect_ddc
 
 spawn_loop:
-  %si = phi i32 [ 0, %chk_par ], [ %si1, %spawn_next ]
+  %si = phi i32 [ 1, %chk_par ], [ %si1, %spawn_next ]
   %s64 = zext i32 %si to i64
   %sjp = getelementptr [16 x %struct.DdcApplyJob], ptr %jobs, i64 0, i64 %s64
   %stp = getelementptr [16 x i64], ptr %tids, i64 0, i64 %s64
@@ -1608,10 +1703,15 @@ spawn_sync:
 spawn_next:
   %si1 = add i32 %si, 1
   %smore = icmp slt i32 %si1, %ddc_next
-  br i1 %smore, label %spawn_loop, label %join_loop
+  br i1 %smore, label %spawn_loop, label %run_job0
+
+run_job0:
+  %j0 = getelementptr [16 x %struct.DdcApplyJob], ptr %jobs, i64 0, i64 0
+  %sr0 = call ptr @ddc_apply_job_proc(ptr %j0)
+  br label %join_loop
 
 join_loop:
-  %ji = phi i32 [ 0, %spawn_next ], [ %ji1, %join_next ]
+  %ji = phi i32 [ 1, %run_job0 ], [ %ji1, %join_next ]
   %j64 = zext i32 %ji to i64
   %jokp = getelementptr [16 x i32], ptr %t_ok, i64 0, i64 %j64
   %jok = load i32, ptr %jokp, align 4
@@ -1630,22 +1730,18 @@ join_next:
   br i1 %jmore, label %join_loop, label %collect_ddc
 
 collect_ddc:
-  %ci = phi i32 [ 0, %single_ddc ], [ 0, %join_next ], [ %ci1, %collect_ddc ]
+  %ci = phi i32 [ 0, %seq_ddc ], [ 0, %join_next ], [ %ci1, %collect_ddc ]
   %c64 = zext i32 %ci to i64
   %cjp = getelementptr [16 x %struct.DdcApplyJob], ptr %jobs, i64 0, i64 %c64
-  %chwp = getelementptr %struct.DdcApplyJob, ptr %cjp, i64 0, i32 0
   %creqp = getelementptr %struct.DdcApplyJob, ptr %cjp, i64 0, i32 1
   %cprvp = getelementptr %struct.DdcApplyJob, ptr %cjp, i64 0, i32 2
   %cokp = getelementptr %struct.DdcApplyJob, ptr %cjp, i64 0, i32 3
-  %chw = load ptr, ptr %chwp, align 8
   %creq = load i32, ptr %creqp, align 4
   %cprv = load i32, ptr %cprvp, align 4
   %cok = load i32, ptr %cokp, align 4
   %cgood = icmp ne i32 %cok, 0
   %ceff = select i1 %cgood, i32 %creq, i32 %cprv
   %cfl = select i1 %cgood, i32 0, i32 1
-  %cbrp = getelementptr %struct.HwMonitorLinux, ptr %chw, i64 0, i32 6
-  store i32 %ceff, ptr %cbrp, align 4
 
   %cidxp = getelementptr [16 x i32], ptr %job_idx, i64 0, i64 %c64
   %cidx = load i32, ptr %cidxp, align 4
@@ -1764,7 +1860,8 @@ entry:
   %ab_p = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 2
   %chp = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 4
   %ctp = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 5
-  br label %wait_loop
+  %st_ok = icmp ne ptr %st, null
+  br i1 %st_ok, label %wait_loop, label %mark_down
 
 wait_loop:
   %lk = call i32 @pthread_mutex_lock(ptr %mtx)
@@ -1811,16 +1908,30 @@ free_stop:
 send_started:
   %sz_st_ev = ptrtoint ptr getelementptr (%struct.MonitorEvent, ptr null, i64 0, i32 2) to i64
   %ev_st = call ptr @lml_alloc_zero(i64 %sz_st_ev)
+  %ev_st_ok = icmp ne ptr %ev_st, null
+  br i1 %ev_st_ok, label %push_st, label %alloc_res_ev
+
+push_st:
   store i32 1, ptr %ev_st, align 4 ; Started = 1
   %st_req = getelementptr %struct.MonitorEvent, ptr %ev_st, i64 0, i32 1
   store i64 %req_id, ptr %st_req, align 8
   call void @worker_push_event(ptr %w, ptr %ev_st)
+  br label %alloc_res_ev
 
+alloc_res_ev:
   %is_app_only = icmp eq i32 %ck, 2
   %sz_app_ev = ptrtoint ptr getelementptr (%struct.MonitorEvent, ptr null, i64 0, i32 6) to i64
   %sz_full_ev = ptrtoint ptr getelementptr (%struct.MonitorEvent, ptr null, i64 1) to i64
   %sz_res_ev = select i1 %is_app_only, i64 %sz_app_ev, i64 %sz_full_ev
   %ev = call ptr @lml_alloc_zero(i64 %sz_res_ev)
+  %ev_ok = icmp ne ptr %ev, null
+  br i1 %ev_ok, label %init_res_ev, label %drop_cmd
+
+drop_cmd:
+  call void @lml_free(ptr %cmd)
+  br label %wait_loop
+
+init_res_ev:
   %ev_req = getelementptr %struct.MonitorEvent, ptr %ev, i64 0, i32 1
   store i64 %req_id, ptr %ev_req, align 8
 
@@ -1880,7 +1991,9 @@ u_s2:
   br label %free_st
 free_st:
   call void @lml_free(ptr %st)
+  br label %mark_down
 
+mark_down:
   %lk2 = call i32 @pthread_mutex_lock(ptr %mtx)
   %sd_p = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 3
   store i32 1, ptr %sd_p, align 4
@@ -1905,12 +2018,20 @@ entry:
   br i1 %no_w, label %fail, label %alloc
 
 alloc:
-  %sz_cmd = ptrtoint ptr getelementptr (%struct.MonitorCmd, ptr null, i64 1) to i64
+  %ucnt = call i32 @lml_iclamp(i32 %ucnt_in, i32 0, i32 16)
+  %sz_hdr = ptrtoint ptr getelementptr (%struct.MonitorCmd, ptr null, i64 0, i32 3, i64 0) to i64
+  %sz_one = ptrtoint ptr getelementptr (%struct.BrightnessUpdate, ptr null, i64 1) to i64
+  %u64 = zext i32 %ucnt to i64
+  %bytes = mul i64 %sz_one, %u64
+  %sz_cmd = add i64 %sz_hdr, %bytes
   %cmd = call ptr @lml_alloc_zero(i64 %sz_cmd)
+  %cmd_ok = icmp ne ptr %cmd, null
+  br i1 %cmd_ok, label %fill_cmd, label %fail
+
+fill_cmd:
   store i32 %kind, ptr %cmd, align 4
   %rp = getelementptr %struct.MonitorCmd, ptr %cmd, i64 0, i32 1
   store i64 %req_id, ptr %rp, align 8
-  %ucnt = call i32 @lml_iclamp(i32 %ucnt_in, i32 0, i32 16)
   %cp = getelementptr %struct.MonitorCmd, ptr %cmd, i64 0, i32 2
   store i32 %ucnt, ptr %cp, align 4
   %has_u = icmp sgt i32 %ucnt, 0
@@ -1920,9 +2041,6 @@ alloc:
 
 copy_u:
   %dst_u = getelementptr %struct.MonitorCmd, ptr %cmd, i64 0, i32 3, i64 0
-  %sz_one = ptrtoint ptr getelementptr (%struct.BrightnessUpdate, ptr null, i64 1) to i64
-  %u64 = zext i32 %ucnt to i64
-  %bytes = mul i64 %sz_one, %u64
   %mc = call ptr @memcpy(ptr %dst_u, ptr %updates, i64 %bytes)
   br label %enqueue
 
@@ -1967,6 +2085,11 @@ entry:
   %tid = alloca i64, align 8
   %sz_w = ptrtoint ptr getelementptr (%struct.MonitorWorker, ptr null, i64 1) to i64
   %w = call ptr @lml_alloc_zero(i64 %sz_w)
+  %w_ok = icmp ne ptr %w, null
+  br i1 %w_ok, label %init_w, label %ret0
+ret0:
+  ret i32 0
+init_w:
   %mtx = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 0
   %cv = getelementptr %struct.MonitorWorker, ptr %w, i64 0, i32 1
   %i1 = call i32 @pthread_mutex_init(ptr %mtx, ptr null)

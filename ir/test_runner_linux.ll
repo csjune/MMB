@@ -143,6 +143,7 @@ declare void @lml_canvas_stroke_rrect(ptr, float, float, float, float, float, fl
 declare i32 @mon_raw_to_percent(i32, i32, i32)
 declare i32 @mon_percent_to_raw(i32, i32, i32)
 declare i32 @mon_edid_extract_name(ptr, i32, ptr, i32)
+declare i32 @mon_ddc_parse_vcp10_reply(ptr, i32, ptr, ptr)
 declare i32 @mon_discover_once(ptr, ptr)
 declare i32 @monitor_worker_start()
 declare void @monitor_worker_stop()
@@ -849,6 +850,10 @@ define internal i1 @test_13_edge_cases() nounwind {
 entry:
   %layout = alloca %struct.PopupLayout, align 4
   %sbl = alloca %struct.ScrollbarLayout, align 4
+  %wrem = alloca i32, align 4
+  %ddc = alloca [11 x i8], align 1
+  %dcur = alloca i32, align 4
+  %dmax = alloca i32, align 4
 
   ; 1. O(1) scroll math edge cases: 0, INT_MIN, INT_MAX, extreme steps & out-of-range current
   %s0 = call i32 @state_brightness_after_scroll(i32 37, i32 0)
@@ -966,6 +971,82 @@ entry:
   %ok_sb2 = fcmp olt float %d_mid, 0x3F847AE140000000 ; 0.01
   %ok_sb3 = fcmp olt float %d_bot, 0x3F847AE140000000 ; 0.01
 
+  ; 5. layout_slider_value i32 mul wraparound, wheel_accumulate i32 overflow, req_next_timeout_ms u64 wrap
+  %sv_hi = call i32 @layout_slider_value(float 0x41C99999A0000000, float 0.0, float 2.000000e+01)
+  %sv_lo = call i32 @layout_slider_value(float 0xC1C9999980000000, float 0.0, float 2.000000e+01)
+  %ok_svh = icmp eq i32 %sv_hi, 100
+  %ok_svl = icmp eq i32 %sv_lo, 0
+
+  store i32 60, ptr %wrem, align 4
+  %wp_st = call i32 @wheel_accumulate(ptr %wrem, i32 2147483647)
+  %wp_rm = load i32, ptr %wrem, align 4
+  store i32 -60, ptr %wrem, align 4
+  %wn_st = call i32 @wheel_accumulate(ptr %wrem, i32 -2147483648)
+  %wn_rm = load i32, ptr %wrem, align 4
+  %ok_wp = icmp eq i32 %wp_st, 17895697
+  %ok_wpr = icmp eq i32 %wp_rm, 67
+  %ok_wn = icmp eq i32 %wn_st, -17895697
+  %ok_wnr = icmp eq i32 %wn_rm, -68
+
+  call void @req_reset()
+  call void @req_track(i64 99, ptr null, i32 0)
+  call void @req_mark_started(i64 99, i64 -5)
+  %tw1 = call i32 @req_next_timeout_ms(i64 -5)
+  %tw2 = call i32 @req_next_timeout_ms(i64 -1)
+  call void @req_reset()
+  %ok_tw1 = icmp eq i32 %tw1, 10000
+  %ok_tw2 = icmp eq i32 %tw2, 9996
+
+  ; 6. DDC/CI VCP 0x10 reply parser & checksum validation
+  ; Valid packet: [0x6E, 0x88, 0x02, 0x00, 0x10, 0x00, 0x00, 0x64(100), 0x00, 0x41(65), 0x81(-127)]
+  %dp1 = getelementptr [11 x i8], ptr %ddc, i64 0, i64 1
+  %dp2 = getelementptr [11 x i8], ptr %ddc, i64 0, i64 2
+  %dp3 = getelementptr [11 x i8], ptr %ddc, i64 0, i64 3
+  %dp4 = getelementptr [11 x i8], ptr %ddc, i64 0, i64 4
+  %dp5 = getelementptr [11 x i8], ptr %ddc, i64 0, i64 5
+  %dp6 = getelementptr [11 x i8], ptr %ddc, i64 0, i64 6
+  %dp7 = getelementptr [11 x i8], ptr %ddc, i64 0, i64 7
+  %dp8 = getelementptr [11 x i8], ptr %ddc, i64 0, i64 8
+  %dp9 = getelementptr [11 x i8], ptr %ddc, i64 0, i64 9
+  %dp10 = getelementptr [11 x i8], ptr %ddc, i64 0, i64 10
+  store i8 110, ptr %ddc, align 1
+  store i8 -120, ptr %dp1, align 1
+  store i8 2, ptr %dp2, align 1
+  store i8 0, ptr %dp3, align 1
+  store i8 16, ptr %dp4, align 1
+  store i8 0, ptr %dp5, align 1
+  store i8 0, ptr %dp6, align 1
+  store i8 100, ptr %dp7, align 1
+  store i8 0, ptr %dp8, align 1
+  store i8 65, ptr %dp9, align 1
+  store i8 -127, ptr %dp10, align 1
+  store i32 0, ptr %dcur, align 4
+  store i32 0, ptr %dmax, align 4
+  %d_ok = call i32 @mon_ddc_parse_vcp10_reply(ptr %ddc, i32 11, ptr %dcur, ptr %dmax)
+  %dv_c = load i32, ptr %dcur, align 4
+  %dv_m = load i32, ptr %dmax, align 4
+  %d_short = call i32 @mon_ddc_parse_vcp10_reply(ptr %ddc, i32 10, ptr %dcur, ptr %dmax)
+  ; Bad checksum
+  store i8 -128, ptr %dp10, align 1
+  %d_bchk = call i32 @mon_ddc_parse_vcp10_reply(ptr %ddc, i32 11, ptr %dcur, ptr %dmax)
+  ; Bad length byte (0x87 with matching checksum 0x81 ^ 0x88 ^ 0x87 = 0x8E = -114)
+  store i8 -121, ptr %dp1, align 1
+  store i8 -114, ptr %dp10, align 1
+  %d_blen = call i32 @mon_ddc_parse_vcp10_reply(ptr %ddc, i32 11, ptr %dcur, ptr %dmax)
+  ; max == 0 (0x81 ^ 0x64 = 0xE5 = -27)
+  store i8 -120, ptr %dp1, align 1
+  store i8 0, ptr %dp7, align 1
+  store i8 -27, ptr %dp10, align 1
+  %d_zmax = call i32 @mon_ddc_parse_vcp10_reply(ptr %ddc, i32 11, ptr %dcur, ptr %dmax)
+
+  %ok_d1 = icmp eq i32 %d_ok, 1
+  %ok_d2 = icmp eq i32 %dv_c, 65
+  %ok_d3 = icmp eq i32 %dv_m, 100
+  %ok_d4 = icmp eq i32 %d_short, 0
+  %ok_d5 = icmp eq i32 %d_bchk, 0
+  %ok_d6 = icmp eq i32 %d_blen, 0
+  %ok_d7 = icmp eq i32 %d_zmax, 0
+
   %g1 = and i1 %ok_s0, %ok_smin
   %g2 = and i1 %ok_smax, %ok_sneg
   %g3 = and i1 %ok_shi, %ok_sy
@@ -975,14 +1056,29 @@ entry:
   %g7 = and i1 %ok_tn0, %ok_q6
   %g8 = and i1 %ok_sb0, %ok_sb1
   %g9 = and i1 %ok_sb2, %ok_sb3
+  %g10 = and i1 %ok_svh, %ok_svl
+  %g11 = and i1 %ok_wp, %ok_wpr
+  %g12 = and i1 %ok_wn, %ok_wnr
+  %g13 = and i1 %ok_tw1, %ok_tw2
+  %g14 = and i1 %ok_d1, %ok_d2
+  %g15 = and i1 %ok_d3, %ok_d4
+  %g16 = and i1 %ok_d5, %ok_d6
   %ga = and i1 %g1, %g2
   %gb = and i1 %g3, %g4
   %gc = and i1 %g5, %g6
   %gd = and i1 %g7, %g8
+  %ge = and i1 %g9, %g10
+  %gf = and i1 %g11, %g12
+  %gg = and i1 %g13, %g14
+  %gh = and i1 %g15, %g16
   %gab = and i1 %ga, %gb
   %gcd = and i1 %gc, %gd
+  %gef = and i1 %ge, %gf
+  %ggh = and i1 %gg, %gh
   %g18 = and i1 %gab, %gcd
-  %res = and i1 %g18, %g9
+  %g19 = and i1 %gef, %ggh
+  %g20 = and i1 %g18, %g19
+  %res = and i1 %g20, %ok_d7
   ret i1 %res
 }
 
