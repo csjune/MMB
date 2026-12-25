@@ -36,6 +36,7 @@ declare i32 @fork()
 declare i32 @execvp(ptr, ptr)
 declare void @_exit(i32)
 declare i32 @waitpid(i32, ptr, i32)
+declare ptr @__errno_location()
 declare i32 @open(ptr, i32, ...)
 declare i32 @dup2(i32, i32)
 declare i32 @close(i32)
@@ -249,9 +250,19 @@ do_exec:
 
 parent:
   store i32 -1, ptr %status, align 4
+  br label %wait_loop
+wait_loop:
   %wp = call i32 @waitpid(i32 %pid, ptr %status, i32 0)
   %wok = icmp eq i32 %wp, %pid
-  br i1 %wok, label %chk_st, label %ret0
+  br i1 %wok, label %chk_st, label %chk_eintr
+chk_eintr:
+  %is_m1 = icmp eq i32 %wp, -1
+  br i1 %is_m1, label %load_err, label %ret0
+load_err:
+  %ep = call ptr @__errno_location()
+  %ev = load i32, ptr %ep, align 4
+  %is_intr = icmp eq i32 %ev, 4 ; EINTR
+  br i1 %is_intr, label %wait_loop, label %ret0
 chk_st:
   %st = load i32, ptr %status, align 4
   %sig = and i32 %st, 127

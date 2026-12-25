@@ -207,7 +207,7 @@ entry:
 
 define dso_local void @app_post_wake(i32 %kind, i32 %a1, i32 %a2, i32 %a3) nounwind {
 entry:
-  %rdy = load i32, ptr @g_wake_ready, align 4
+  %rdy = load atomic i32, ptr @g_wake_ready acquire, align 4
   %ok = icmp ne i32 %rdy, 0
   br i1 %ok, label %push, label %done
 
@@ -958,7 +958,7 @@ init_gtk:
 
 init_app:
   %mi = call i32 @pthread_mutex_init(ptr @g_wake_mtx, ptr null)
-  store i32 1, ptr @g_wake_ready, align 4
+  store atomic i32 1, ptr @g_wake_ready release, align 4
 
   ; 2. Listen for single-instance IPC commands
   %lfd = call i32 @lml_linux_ipc_listen(ptr @s_app_id, ptr @g_ipc_sock, i32 256)
@@ -1038,7 +1038,7 @@ start_mon:
   call void @gtk_main()
 
   ; 8. Clean shutdown
-  store i32 0, ptr @g_wake_ready, align 4
+  store atomic i32 0, ptr @g_wake_ready release, align 4
   call void @stop_monitor_timer()
   call void @popup_destroy_now()
   call void @monitor_worker_stop()

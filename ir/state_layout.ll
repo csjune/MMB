@@ -106,35 +106,45 @@ done:
 ; Brightness scroll math & WheelAccumulator
 ; ============================================================================
 
-; Moves current by `steps` 5% steps, snapping to the 5% grid first.
+; Moves current by `steps` 5% steps in O(1), snapping to the 5% grid first.
 define dso_local i32 @state_brightness_after_scroll(i32 %current, i32 %steps) nounwind {
 entry:
   %zero = icmp eq i32 %steps, 0
-  br i1 %zero, label %ret_cur, label %prep
+  br i1 %zero, label %ret_cur, label %calc
 ret_cur:
   ret i32 %current
-prep:
+calc:
   %pos = icmp sgt i32 %steps, 0
-  %neg_steps = sub i32 0, %steps
-  %count = select i1 %pos, i32 %steps, i32 %neg_steps
-  br label %loop
-loop:
-  %i = phi i32 [ 0, %prep ], [ %i1, %loop ]
-  %v = phi i32 [ %current, %prep ], [ %v_clamped, %loop ]
-  %v_div = sdiv i32 %v, 5
-  %up_step = add i32 %v_div, 1
-  %up_val = mul i32 %up_step, 5
-  %v_plus4 = add i32 %v, 4
-  %v_p4_div = sdiv i32 %v_plus4, 5
-  %dn_step = sub i32 %v_p4_div, 1
-  %dn_val = mul i32 %dn_step, 5
-  %raw = select i1 %pos, i32 %up_val, i32 %dn_val
-  %v_clamped = call i32 @lml_iclamp(i32 %raw, i32 0, i32 100)
-  %i1 = add i32 %i, 1
-  %more = icmp slt i32 %i1, %count
-  br i1 %more, label %loop, label %done
-done:
-  ret i32 %v_clamped
+  %c64 = sext i32 %current to i64
+  %s64 = sext i32 %steps to i64
+  ; Step 1: snap to next/prev 5% grid point in i64 to avoid signed overflow.
+  %c_div = sdiv i64 %c64, 5
+  %up_step = add i64 %c_div, 1
+  %up_val = mul i64 %up_step, 5
+  %c_p4 = add i64 %c64, 4
+  %cp4_div = sdiv i64 %c_p4, 5
+  %dn_step = sub i64 %cp4_div, 1
+  %dn_val = mul i64 %dn_step, 5
+  %raw64 = select i1 %pos, i64 %up_val, i64 %dn_val
+  %ge0 = icmp sgt i64 %raw64, 0
+  %cl0 = select i1 %ge0, i64 %raw64, i64 0
+  %le100 = icmp slt i64 %cl0, 100
+  %v1_64 = select i1 %le100, i64 %cl0, i64 100
+  %v1 = trunc i64 %v1_64 to i32
+
+  ; Remaining (|steps| - 1) steps move strictly by +/-5, saturating within 20 steps.
+  %neg_s64 = sub i64 0, %s64
+  %abs_s64 = select i1 %pos, i64 %s64, i64 %neg_s64
+  %rem64 = sub i64 %abs_s64, 1
+  %gt20 = icmp sgt i64 %rem64, 20
+  %rem_cl64 = select i1 %gt20, i64 20, i64 %rem64
+  %rem = trunc i64 %rem_cl64 to i32
+  %delta = mul i32 %rem, 5
+  %up_res = add i32 %v1, %delta
+  %dn_res = sub i32 %v1, %delta
+  %res_raw = select i1 %pos, i32 %up_res, i32 %dn_res
+  %res = call i32 @lml_iclamp(i32 %res_raw, i32 0, i32 100)
+  ret i32 %res
 }
 
 ; Turns raw WM_MOUSEWHEEL deltas (120 per notch) into whole steps.
@@ -283,27 +293,38 @@ define dso_local i32 @state_scroll_all(i32 %steps, i32 %sync_all) nounwind {
 entry:
   %count = load i32, ptr @g_monitor_count, align 4
   %empty = icmp sle i32 %count, 0
-  br i1 %empty, label %ret0, label %start
-start:
+  br i1 %empty, label %ret0, label %branch
+branch:
+  %is_sync = icmp ne i32 %sync_all, 0
+  br i1 %is_sync, label %sync_start, label %ind_loop
+sync_start:
   %b0p = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 0, i32 2
   %b0 = load i32, ptr %b0p, align 4
   %synced_val = call i32 @state_brightness_after_scroll(i32 %b0, i32 %steps)
-  %is_sync = icmp ne i32 %sync_all, 0
-  br label %loop
-loop:
-  %i = phi i32 [ 0, %start ], [ %i1, %loop ]
-  %chg = phi i32 [ 0, %start ], [ %chg1, %loop ]
+  br label %sync_loop
+sync_loop:
+  %si = phi i32 [ 0, %sync_start ], [ %si1, %sync_loop ]
+  %schg = phi i32 [ 0, %sync_start ], [ %schg1, %sync_loop ]
+  %sc = call i32 @state_set_row_brightness(i32 %si, i32 %synced_val)
+  %schg1 = or i32 %schg, %sc
+  %si1 = add i32 %si, 1
+  %smore = icmp slt i32 %si1, %count
+  br i1 %smore, label %sync_loop, label %sync_done
+sync_done:
+  ret i32 %schg1
+ind_loop:
+  %i = phi i32 [ 0, %branch ], [ %i1, %ind_loop ]
+  %chg = phi i32 [ 0, %branch ], [ %chg1, %ind_loop ]
   %idx = zext i32 %i to i64
   %bp = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %idx, i32 2
   %cur = load i32, ptr %bp, align 4
   %ind_val = call i32 @state_brightness_after_scroll(i32 %cur, i32 %steps)
-  %target = select i1 %is_sync, i32 %synced_val, i32 %ind_val
-  %c = call i32 @state_set_row_brightness(i32 %i, i32 %target)
+  %c = call i32 @state_set_row_brightness(i32 %i, i32 %ind_val)
   %chg1 = or i32 %chg, %c
   %i1 = add i32 %i, 1
   %more = icmp slt i32 %i1, %count
-  br i1 %more, label %loop, label %done
-done:
+  br i1 %more, label %ind_loop, label %ind_done
+ind_done:
   ret i32 %chg1
 ret0:
   ret i32 0
@@ -458,9 +479,7 @@ set_cf:
 on_fail:
   %errs_inc = add i32 %errs, 1
   %row_ok = icmp sge i32 %row, 0
-  %has_eff2 = icmp ne i32 %oheff, 0
-  %can_rev = and i1 %row_ok, %has_eff2
-  br i1 %can_rev, label %check_rev, label %next_fail
+  br i1 %row_ok, label %check_rev, label %next_fail
 check_rev:
   %ridx_f = zext i32 %row to i64
   %hp = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %ridx_f, i32 5
@@ -474,7 +493,11 @@ check_req:
   %eq_req = icmp eq i32 %br, %oreq
   br i1 %eq_req, label %do_rev, label %next_fail
 do_rev:
-  store i32 %oeff, ptr %brp, align 4
+  %has_eff2 = icmp ne i32 %oheff, 0
+  %cfp_f = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %ridx_f, i32 3
+  %cf_f = load i32, ptr %cfp_f, align 4
+  %rev_val = select i1 %has_eff2, i32 %oeff, i32 %cf_f
+  store i32 %rev_val, ptr %brp, align 4
   br label %next_fail
 next_same:
   br label %next
@@ -1060,14 +1083,14 @@ keep:
 ; ============================================================================
 ; Monitor request tracker (timeout/stall/abandon + refresh coalescing)
 ; ============================================================================
-; In-flight worker request queue (FIFO ring buffer, capacity 4)
+; In-flight worker request queue (FIFO ring buffer, capacity 8)
 ; ============================================================================
 
 ; 0: req_id, 1: started_ms (0 = queued), 2: update_count, 3: updates[16]
 %struct.InFlightReq = type { i64, i64, i32, [16 x %struct.BrightnessUpdate] }
 
 @g_next_req_id = dso_local global i64 1, align 8
-@g_req_queue = internal global [4 x %struct.InFlightReq] zeroinitializer, align 8
+@g_req_queue = internal global [8 x %struct.InFlightReq] zeroinitializer, align 8
 @g_req_head = internal global i32 0, align 4
 @g_req_count = internal global i32 0, align 4
 @g_latest_refresh_id = dso_local global i64 0, align 8
@@ -1129,18 +1152,18 @@ define dso_local void @req_track(i64 %req_id, ptr %updates, i32 %count) nounwind
 entry:
   %head = load i32, ptr @g_req_head, align 4
   %cnt = load i32, ptr @g_req_count, align 4
-  %has_room = icmp slt i32 %cnt, 4
-  %off = select i1 %has_room, i32 %cnt, i32 3
+  %has_room = icmp slt i32 %cnt, 8
+  %off = select i1 %has_room, i32 %cnt, i32 7
   %sum = add i32 %head, %off
-  %idx = and i32 %sum, 3
+  %idx = and i32 %sum, 7
   %new_cnt0 = add i32 %cnt, 1
-  %new_cnt = select i1 %has_room, i32 %new_cnt0, i32 4
+  %new_cnt = select i1 %has_room, i32 %new_cnt0, i32 8
   store i32 %new_cnt, ptr @g_req_count, align 4
 
   %i64 = zext i32 %idx to i64
-  %idp = getelementptr [4 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 0
-  %stp = getelementptr [4 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 1
-  %ucp = getelementptr [4 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 2
+  %idp = getelementptr [8 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 0
+  %stp = getelementptr [8 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 1
+  %ucp = getelementptr [8 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 2
   store i64 %req_id, ptr %idp, align 8
   store i64 0, ptr %stp, align 8
   %n = call i32 @lml_iclamp(i32 %count, i32 0, i32 16)
@@ -1150,7 +1173,7 @@ entry:
   %do_cp = and i1 %has, %non_null
   br i1 %do_cp, label %copy, label %done
 copy:
-  %dst = getelementptr [4 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 3, i64 0
+  %dst = getelementptr [8 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 3, i64 0
   %sz = zext i32 %n to i64
   %elem_sz = ptrtoint ptr getelementptr (%struct.BrightnessUpdate, ptr null, i64 1) to i64
   %bytes = mul i64 %sz, %elem_sz
@@ -1171,16 +1194,16 @@ entry:
 loop:
   %k = phi i32 [ 0, %entry ], [ %k1, %next ]
   %sum = add i32 %head, %k
-  %idx = and i32 %sum, 3
+  %idx = and i32 %sum, 7
   %i64 = zext i32 %idx to i64
-  %idp = getelementptr [4 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 0
+  %idp = getelementptr [8 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 0
   %id = load i64, ptr %idp, align 8
   %eq = icmp eq i64 %id, %req_id
   br i1 %eq, label %set, label %next
 set:
   %nz = icmp eq i64 %now_ms, 0
   %t = select i1 %nz, i64 1, i64 %now_ms
-  %stp = getelementptr [4 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 1
+  %stp = getelementptr [8 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 1
   store i64 %t, ptr %stp, align 8
   br label %done
 next:
@@ -1200,13 +1223,16 @@ entry:
 load_front:
   %head = load i32, ptr @g_req_head, align 4
   %h64 = zext i32 %head to i64
-  %stp = getelementptr [4 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %h64, i32 1
+  %stp = getelementptr [8 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %h64, i32 1
   %st = load i64, ptr %stp, align 8
   %not_st = icmp eq i64 %st, 0
   br i1 %not_st, label %ret0, label %calc
 ret0:
   ret i32 0
 calc:
+  %not_past = icmp ule i64 %now_ms, %st
+  br i1 %not_past, label %ret0, label %calc_elapsed
+calc_elapsed:
   %elapsed = sub i64 %now_ms, %st
   %ab = icmp uge i64 %elapsed, 30000
   br i1 %ab, label %ret_ab, label %chk_st
@@ -1233,7 +1259,7 @@ entry:
 load_front:
   %head = load i32, ptr @g_req_head, align 4
   %h64 = zext i32 %head to i64
-  %stp = getelementptr [4 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %h64, i32 1
+  %stp = getelementptr [8 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %h64, i32 1
   %st = load i64, ptr %stp, align 8
   %not_st = icmp eq i64 %st, 0
   br i1 %not_st, label %ret0, label %calc
@@ -1243,13 +1269,15 @@ calc:
   %was_st = load i32, ptr @g_worker_stalled, align 4
   %is_st = icmp ne i32 %was_st, 0
   %target_dur = select i1 %is_st, i64 30000, i64 10000
+  %before_st = icmp ult i64 %now_ms, %st
+  %now_eff = select i1 %before_st, i64 %st, i64 %now_ms
   %deadline = add i64 %st, %target_dur
-  %past = icmp uge i64 %now_ms, %deadline
+  %past = icmp uge i64 %now_eff, %deadline
   br i1 %past, label %ret1, label %diff
 ret1:
   ret i32 1
 diff:
-  %rem = sub i64 %deadline, %now_ms
+  %rem = sub i64 %deadline, %now_eff
   %rem32 = trunc i64 %rem to i32
   ret i32 %rem32
 }
@@ -1279,9 +1307,9 @@ entry:
 find_loop:
   %k = phi i32 [ 0, %entry ], [ %k1, %find_next ]
   %sum = add i32 %head, %k
-  %idx = and i32 %sum, 3
+  %idx = and i32 %sum, 7
   %i64 = zext i32 %idx to i64
-  %idp = getelementptr [4 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 0
+  %idp = getelementptr [8 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 0
   %id = load i64, ptr %idp, align 8
   %eq = icmp eq i64 %id, %req_id
   br i1 %eq, label %found, label %find_next
@@ -1294,7 +1322,7 @@ found:
   br i1 %is_front, label %pop_front, label %shift_init
 pop_front:
   %h1 = add i32 %head, 1
-  %h_next = and i32 %h1, 3
+  %h_next = and i32 %h1, 7
   store i32 %h_next, ptr @g_req_head, align 4
   br label %dec_cnt
 shift_init:
@@ -1306,12 +1334,12 @@ shift_loop:
   %j1 = add i32 %j, 1
   %d_sum = add i32 %head, %j
   %s_sum = add i32 %head, %j1
-  %d_idx = and i32 %d_sum, 3
-  %s_idx = and i32 %s_sum, 3
+  %d_idx = and i32 %d_sum, 7
+  %s_idx = and i32 %s_sum, 7
   %d64 = zext i32 %d_idx to i64
   %s64 = zext i32 %s_idx to i64
-  %dst_slot = getelementptr [4 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %d64
-  %src_slot = getelementptr [4 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %s64
+  %dst_slot = getelementptr [8 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %d64
+  %src_slot = getelementptr [8 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %s64
   %sz_req = ptrtoint ptr getelementptr (%struct.InFlightReq, ptr null, i64 1) to i64
   %mc = call ptr @memcpy(ptr %dst_slot, ptr %src_slot, i64 %sz_req)
   %sh_more = icmp slt i32 %j1, %last
@@ -1363,9 +1391,9 @@ q_loop:
   %k = phi i32 [ 0, %entry ], [ %k1, %q_next ]
   %out_n = phi i32 [ 0, %entry ], [ %out_after_slot, %q_next ]
   %sum = add i32 %head, %k
-  %idx = and i32 %sum, 3
+  %idx = and i32 %sum, 7
   %i64 = zext i32 %idx to i64
-  %ucp = getelementptr [4 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 2
+  %ucp = getelementptr [8 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 2
   %ucnt = load i32, ptr %ucp, align 4
   %has_u = icmp sgt i32 %ucnt, 0
   br i1 %has_u, label %u_loop, label %q_next
@@ -1373,7 +1401,7 @@ u_loop:
   %ui = phi i32 [ 0, %q_loop ], [ %ui1, %u_next ]
   %cur_n = phi i32 [ %out_n, %q_loop ], [ %next_n, %u_next ]
   %u64 = zext i32 %ui to i64
-  %src_u = getelementptr [4 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 3, i64 %u64
+  %src_u = getelementptr [8 x %struct.InFlightReq], ptr @g_req_queue, i64 0, i64 %i64, i32 3, i64 %u64
   %src_id = getelementptr %struct.BrightnessUpdate, ptr %src_u, i64 0, i32 1, i64 0
   %has_out = icmp sgt i32 %cur_n, 0
   br i1 %has_out, label %dedup_loop, label %append_check

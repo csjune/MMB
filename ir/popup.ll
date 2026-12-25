@@ -164,7 +164,7 @@ declare dllimport i16 @GetKeyState(i32)
 ; Internal Helpers
 ; ============================================================================
 
-define internal void @popup_invalidate() {
+define internal void @popup_invalidate() nounwind {
 entry:
   %h = load ptr, ptr @g_popup_hwnd, align 8
   %ok = icmp ne ptr %h, null
@@ -176,7 +176,7 @@ done:
   ret void
 }
 
-define internal void @popup_clamp_scroll(ptr %layout) {
+define internal void @popup_clamp_scroll(ptr %layout) nounwind {
   %msp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 9
   %ms = load float, ptr %msp, align 4
   %cur = load float, ptr @g_popup_scroll, align 4
@@ -185,7 +185,7 @@ define internal void @popup_clamp_scroll(ptr %layout) {
   ret void
 }
 
-define internal i32 @popup_mark_hidden() {
+define internal i32 @popup_mark_hidden() nounwind {
   store i32 0, ptr @g_popup_visible, align 4
   store i32 0, ptr @g_popup_hov_k, align 4
   store i32 0, ptr @g_popup_hov_i, align 4
@@ -202,7 +202,7 @@ define internal i32 @popup_mark_hidden() {
   ret i32 %r
 }
 
-define internal i32 @popup_button_enabled(i32 %btn_idx) {
+define internal i32 @popup_button_enabled(i32 %btn_idx) nounwind {
 entry:
   %is0 = icmp eq i32 %btn_idx, 0
   br i1 %is0, label %ret1, label %chk1
@@ -223,7 +223,7 @@ ret1:
   ret i32 1
 }
 
-define internal i32 @popup_slider_already_at(i32 %index, i32 %val) {
+define internal i32 @popup_slider_already_at(i32 %index, i32 %val) nounwind {
 entry:
   %cnt = load i32, ptr @g_monitor_count, align 4
   %sync = load i32, ptr @g_popup_sync, align 4
@@ -260,7 +260,7 @@ no:
   ret i32 0
 }
 
-define internal void @popup_trigger_button(i32 %btn_idx) {
+define internal void @popup_trigger_button(i32 %btn_idx) nounwind {
 entry:
   switch i32 %btn_idx, label %done [
     i32 0, label %b_sync
@@ -284,7 +284,7 @@ done:
   ret void
 }
 
-define internal i32 @popup_build_focus_targets(ptr %out_arr) {
+define internal i32 @popup_build_focus_targets(ptr %out_arr) nounwind {
 entry:
   %ref = load i32, ptr @g_popup_refreshing, align 4
   %cnt = load i32, ptr @g_monitor_count, align 4
@@ -336,20 +336,20 @@ done:
   ret i32 %n_next
 }
 
-define internal i32 @unpack_x(i64 %lp) {
+define internal i32 @unpack_x(i64 %lp) nounwind {
   %lo = trunc i64 %lp to i16
   %s = sext i16 %lo to i32
   ret i32 %s
 }
 
-define internal i32 @unpack_y(i64 %lp) {
+define internal i32 @unpack_y(i64 %lp) nounwind {
   %hi = lshr i64 %lp, 16
   %lo = trunc i64 %hi to i16
   %s = sext i16 %lo to i32
   ret i32 %s
 }
 
-define internal float @px_to_dip(i32 %px) {
+define internal float @px_to_dip(i32 %px) nounwind {
   %dpi0 = load float, ptr @g_popup_dpi, align 4
   %dpi = call float @lml_fmax(float %dpi0, float 9.600000e+01)
   %sc = fdiv float 9.600000e+01, %dpi
@@ -362,7 +362,7 @@ define internal float @px_to_dip(i32 %px) {
 ; Window Procedure Handlers
 ; ============================================================================
 
-define internal void @on_paint(ptr %hwnd) {
+define internal void @on_paint(ptr %hwnd) nounwind {
 entry:
   %ps = alloca [72 x i8], align 8
   %layout = alloca %struct.PopupLayout, align 4
@@ -440,7 +440,7 @@ end_p:
   ret void
 }
 
-define internal void @on_size(ptr %hwnd, i64 %lparam) {
+define internal void @on_size(ptr %hwnd, i64 %lparam) nounwind {
   %w0 = and i64 %lparam, 65535
   %h0 = lshr i64 %lparam, 16
   %h1 = and i64 %h0, 65535
@@ -458,7 +458,7 @@ define internal void @on_size(ptr %hwnd, i64 %lparam) {
   ret void
 }
 
-define internal void @on_dpi_changed(ptr %hwnd, i64 %wparam, i64 %lparam) {
+define internal void @on_dpi_changed(ptr %hwnd, i64 %wparam, i64 %lparam) nounwind {
   %d0 = and i64 %wparam, 65535
   %d32 = trunc i64 %d0 to i32
   %dc = call i32 @lml_iclamp(i32 %d32, i32 96, i32 960)
@@ -484,7 +484,7 @@ define internal void @on_dpi_changed(ptr %hwnd, i64 %wparam, i64 %lparam) {
   ret void
 }
 
-define internal void @on_lbutton_down(ptr %hwnd, i64 %lparam) {
+define internal void @on_lbutton_down(ptr %hwnd, i64 %lparam) nounwind {
 entry:
   %layout = alloca %struct.PopupLayout, align 4
   %row = alloca %struct.RowLayout, align 4
@@ -596,7 +596,7 @@ done:
   ret void
 }
 
-define internal void @on_mouse_move(ptr %hwnd, i64 %lparam) {
+define internal void @on_mouse_move(ptr %hwnd, i64 %lparam) nounwind {
 entry:
   %layout = alloca %struct.PopupLayout, align 4
   %row = alloca %struct.RowLayout, align 4
@@ -697,7 +697,7 @@ done:
   ret void
 }
 
-define internal void @on_lbutton_up(ptr %hwnd, i64 %lparam) {
+define internal void @on_lbutton_up(ptr %hwnd, i64 %lparam) nounwind {
 entry:
   %layout = alloca %struct.PopupLayout, align 4
   %hit_idx = alloca i32, align 4
@@ -752,7 +752,7 @@ done:
   ret void
 }
 
-define internal void @on_mouse_wheel(ptr %hwnd, i64 %wparam, i64 %lparam) {
+define internal void @on_mouse_wheel(ptr %hwnd, i64 %wparam, i64 %lparam) nounwind {
 entry:
   %pt = alloca %struct.Point, align 4
   %layout = alloca %struct.PopupLayout, align 4
@@ -849,7 +849,7 @@ done:
   ret void
 }
 
-define internal void @on_key_down(ptr %hwnd, i64 %wparam) {
+define internal void @on_key_down(ptr %hwnd, i64 %wparam) nounwind {
 entry:
   %targets = alloca [20 x %struct.FocusEntry], align 4
   %layout = alloca %struct.PopupLayout, align 4
@@ -1035,7 +1035,7 @@ done:
   ret void
 }
 
-define internal i64 @popup_wnd_proc(ptr %hwnd, i32 %msg, i64 %wparam, i64 %lparam) {
+define internal i64 @popup_wnd_proc(ptr %hwnd, i32 %msg, i64 %wparam, i64 %lparam) nounwind {
 entry:
   switch i32 %msg, label %def [
     i32 20,  label %m_erase   ; WM_ERASEBKGND
@@ -1118,13 +1118,13 @@ def:
 ; Public PopupController API
 ; ============================================================================
 
-define dso_local void @popup_set_icons(ptr %large_ic, ptr %small_ic) {
+define dso_local void @popup_set_icons(ptr %large_ic, ptr %small_ic) nounwind {
   store ptr %large_ic, ptr @g_popup_icon_large, align 8
   store ptr %small_ic, ptr @g_popup_icon_small, align 8
   ret void
 }
 
-define dso_local i32 @popup_is_open() {
+define dso_local i32 @popup_is_open() nounwind {
   %h = load ptr, ptr @g_popup_hwnd, align 8
   %v = load i32, ptr @g_popup_visible, align 4
   %ok1 = icmp ne ptr %h, null
@@ -1134,7 +1134,7 @@ define dso_local i32 @popup_is_open() {
   ret i32 %r
 }
 
-define dso_local i32 @popup_should_suppress_tray_toggle(i32 %has_hide, i64 %hide_id, i64 %latest_id) {
+define dso_local i32 @popup_should_suppress_tray_toggle(i32 %has_hide, i64 %hide_id, i64 %latest_id) nounwind {
   %h = icmp ne i32 %has_hide, 0
   %eq = icmp eq i64 %hide_id, %latest_id
   %s = and i1 %h, %eq
@@ -1142,7 +1142,7 @@ define dso_local i32 @popup_should_suppress_tray_toggle(i32 %has_hide, i64 %hide
   ret i32 %r
 }
 
-define dso_local i32 @popup_should_toggle_on_tray_click() {
+define dso_local i32 @popup_should_toggle_on_tray_click() nounwind {
   call void @popup_poll_outside_click()
   %has = load i32, ptr @g_popup_has_hide_click, align 4
   %hid = load i64, ptr @g_popup_hide_click_id, align 8
@@ -1154,7 +1154,7 @@ define dso_local i32 @popup_should_toggle_on_tray_click() {
   ret i32 %r
 }
 
-define internal void @start_outside_watcher() {
+define internal void @start_outside_watcher() nounwind {
   store i32 0, ptr @g_popup_has_hide_click, align 4
   call void @mouse_watcher_set_watching(i32 1)
   %np = call i32 @mouse_watcher_needs_polling()
@@ -1167,13 +1167,13 @@ done:
   ret void
 }
 
-define internal void @stop_outside_watcher() {
+define internal void @stop_outside_watcher() nounwind {
   call void @tray_stop_timer(i32 2)
   call void @mouse_watcher_set_watching(i32 0)
   ret void
 }
 
-define internal i32 @popup_create_window(ptr %pl) {
+define internal i32 @popup_create_window(ptr %pl) nounwind {
 entry:
   %wc = alloca [72 x i8], align 8
   %client = alloca %struct.Rect, align 4
@@ -1274,7 +1274,7 @@ fail:
   ret i32 0
 }
 
-define internal void @popup_apply_placement(ptr %pl) {
+define internal void @popup_apply_placement(ptr %pl) nounwind {
 entry:
   %layout = alloca %struct.PopupLayout, align 4
   %h = load ptr, ptr @g_popup_hwnd, align 8
@@ -1303,7 +1303,7 @@ done:
   ret void
 }
 
-define dso_local i32 @popup_open(i32 %dark_mode, i32 %accent_rgb, i32 %sync_all, i32 %refreshing, i32 %theme_changing, ptr %status_w) {
+define dso_local i32 @popup_open(i32 %dark_mode, i32 %accent_rgb, i32 %sync_all, i32 %refreshing, i32 %theme_changing, ptr %status_w) nounwind {
 entry:
   %pl = alloca %struct.PopupPlacement, align 4
   store i32 %dark_mode, ptr @g_popup_dark, align 4
@@ -1356,7 +1356,7 @@ fail:
   ret i32 0
 }
 
-define dso_local void @popup_hide() {
+define dso_local void @popup_hide() nounwind {
 entry:
   %h = load ptr, ptr @g_popup_hwnd, align 8
   %ok = icmp ne ptr %h, null
@@ -1376,13 +1376,13 @@ after:
   ret void
 }
 
-define dso_local void @popup_closed() {
+define dso_local void @popup_closed() nounwind {
   call void @stop_outside_watcher()
   call void @tray_post_release_popup()
   ret void
 }
 
-define dso_local void @popup_relayout() {
+define dso_local void @popup_relayout() nounwind {
 entry:
   %pl = alloca %struct.PopupPlacement, align 4
   %h = load ptr, ptr @g_popup_hwnd, align 8
@@ -1400,7 +1400,7 @@ done:
   ret void
 }
 
-define dso_local void @popup_poll_outside_click() {
+define dso_local void @popup_poll_outside_click() nounwind {
 entry:
   %cid = alloca i64, align 8
   %mx = alloca i32, align 4
@@ -1447,7 +1447,7 @@ done:
   ret void
 }
 
-define dso_local void @popup_destroy_now() {
+define dso_local void @popup_destroy_now() nounwind {
 entry:
   call void @stop_outside_watcher()
   ; Drop GDI surface & fonts BEFORE destroying HWND
@@ -1464,7 +1464,7 @@ done:
   ret void
 }
 
-define dso_local void @popup_release_if_hidden() {
+define dso_local void @popup_release_if_hidden() nounwind {
 entry:
   %h = load ptr, ptr @g_popup_hwnd, align 8
   %v = load i32, ptr @g_popup_visible, align 4
@@ -1479,7 +1479,7 @@ done:
   ret void
 }
 
-define dso_local void @popup_sync_monitors() {
+define dso_local void @popup_sync_monitors() nounwind {
 entry:
   %layout = alloca %struct.PopupLayout, align 4
   %h = load ptr, ptr @g_popup_hwnd, align 8
@@ -1511,11 +1511,22 @@ chk_prs:
   %p1 = icmp eq i32 %pk, 1
   %p2 = icmp sge i32 %pi, %cnt
   %clr_p = and i1 %p1, %p2
-  br i1 %clr_p, label %do_clrp, label %clamp_and_inv
+  br i1 %clr_p, label %do_clrp, label %chk_hov
 do_clrp:
   store i32 0, ptr @g_popup_prs_k, align 4
   store i32 0, ptr @g_popup_prs_i, align 4
   %rc = call i32 @ReleaseCapture()
+  br label %chk_hov
+chk_hov:
+  %hk = load i32, ptr @g_popup_hov_k, align 4
+  %hi = load i32, ptr @g_popup_hov_i, align 4
+  %h1 = icmp eq i32 %hk, 1
+  %h2 = icmp sge i32 %hi, %cnt
+  %clr_h = and i1 %h1, %h2
+  br i1 %clr_h, label %do_clrh, label %clamp_and_inv
+do_clrh:
+  store i32 0, ptr @g_popup_hov_k, align 4
+  store i32 0, ptr @g_popup_hov_i, align 4
   br label %clamp_and_inv
 
 clamp_and_inv:
@@ -1528,7 +1539,7 @@ done:
   ret void
 }
 
-define dso_local void @popup_set_dark_mode(i32 %dark_mode, i32 %accent_rgb) {
+define dso_local void @popup_set_dark_mode(i32 %dark_mode, i32 %accent_rgb) nounwind {
 entry:
   store i32 %dark_mode, ptr @g_popup_dark, align 4
   store i32 %accent_rgb, ptr @g_popup_accent, align 4
@@ -1544,7 +1555,7 @@ done:
   ret void
 }
 
-define dso_local void @popup_set_refreshing(i32 %refreshing) {
+define dso_local void @popup_set_refreshing(i32 %refreshing) nounwind {
 entry:
   %prev = load i32, ptr @g_popup_refreshing, align 4
   %same = icmp eq i32 %prev, %refreshing
@@ -1568,7 +1579,7 @@ done:
   ret void
 }
 
-define dso_local void @popup_set_theme_changing(i32 %theme_changing) {
+define dso_local void @popup_set_theme_changing(i32 %theme_changing) nounwind {
   %prev = load i32, ptr @g_popup_theme_ch, align 4
   %same = icmp eq i32 %prev, %theme_changing
   br i1 %same, label %done, label %upd
@@ -1580,7 +1591,7 @@ done:
   ret void
 }
 
-define dso_local void @popup_set_status(ptr %status_w) {
+define dso_local void @popup_set_status(ptr %status_w) nounwind {
   %eq = call i32 @lml_wstr_eq(ptr @g_popup_status, ptr %status_w)
   %same = icmp ne i32 %eq, 0
   br i1 %same, label %done, label %upd

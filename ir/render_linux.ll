@@ -110,11 +110,14 @@ declare float @layout_slider_x(i32, float, float)
 
 @g_cs = internal global %struct.LmlCairoSurface zeroinitializer, align 8
 @g_cs_inited = internal global i32 0, align 4
+@g_pal_cache = internal global %struct.Palette zeroinitializer, align 4
+@g_pal_valid = internal global i32 0, align 4
+@g_pal_dark = internal global i32 0, align 4
+@g_pal_accent = internal global i32 0, align 4
 
 @s_font_sans = private unnamed_addr constant [5 x i8] c"Sans\00", align 1
 @w_refreshing = private unnamed_addr constant [23 x i16] [i16 82, i16 101, i16 102, i16 114, i16 101, i16 115, i16 104, i16 105, i16 110, i16 103, i16 32, i16 109, i16 111, i16 110, i16 105, i16 116, i16 111, i16 114, i16 115, i16 46, i16 46, i16 46, i16 0], align 2
 @w_no_monitors = private unnamed_addr constant [30 x i16] [i16 78, i16 111, i16 32, i16 97, i16 100, i16 106, i16 117, i16 115, i16 116, i16 97, i16 98, i16 108, i16 101, i16 32, i16 109, i16 111, i16 110, i16 105, i16 116, i16 111, i16 114, i16 115, i16 32, i16 102, i16 111, i16 117, i16 110, i16 100, i16 46, i16 0], align 2
-@g_ticks = private unnamed_addr constant [5 x i32] [i32 0, i32 25, i32 50, i32 75, i32 100], align 4
 
 ; ============================================================================
 ; Palette Construction (exact match to render.ll)
@@ -385,6 +388,12 @@ clip_setup:
   %tb_a = call float @pal_a(ptr %pal, i32 9)
   %fr_rgb = call i32 @pal_rgb(ptr %pal, i32 23)
   %fr_a = call float @pal_a(ptr %pal, i32 23)
+
+  ; Hoist scale-derived loop-invariant constants
+  %trk_rad = fmul float 2.0, %scale
+  %outer_r = fmul float 1.000000e+01, %scale
+  %frad = fmul float 4.0, %scale
+  %fsw = fmul float 1.5, %scale
   br label %rloop
 
 rloop:
@@ -410,22 +419,22 @@ draw_row:
   %tr = load float, ptr %trp, align 4
   %tcy = load float, ptr %tcyp, align 4
   %ttop = load float, ptr %ttp, align 4
+  %ty_b = fadd float %ttop, 7.0
+  %tys = fmul float %ttop, %scale
+  %tybs = fmul float %ty_b, %scale
+  %tspan = fsub float %tr, %tl
+  %tstep = fmul float %tspan, 2.500000e-01
   br label %tick_loop
 
 tick_loop:
   %ti = phi i32 [ 0, %draw_row ], [ %ti1, %tick_loop ]
-  %ti64 = zext i32 %ti to i64
-  %tvp = getelementptr [5 x i32], ptr @g_ticks, i64 0, i64 %ti64
-  %tv = load i32, ptr %tvp, align 4
-  %tx0 = call float @layout_slider_x(i32 %tv, float %tl, float %tr)
+  %tx0 = phi float [ %tl, %draw_row ], [ %tx_next, %tick_loop ]
   %tx = fsub float %tx0, 1.0
   %tx_r = fadd float %tx, 2.0
-  %ty_b = fadd float %ttop, 7.0
   %txs = fmul float %tx, %scale
-  %tys = fmul float %ttop, %scale
   %txrs = fmul float %tx_r, %scale
-  %tybs = fmul float %ty_b, %scale
   call void @lml_canvas_fill_rect(ptr %canvas, float %txs, float %tys, float %txrs, float %tybs, i32 %tick_rgb, float %tick_a)
+  %tx_next = fadd float %tx0, %tstep
   %ti1 = add i32 %ti, 1
   %tmore = icmp slt i32 %ti1, 5
   br i1 %tmore, label %tick_loop, label %draw_slider
@@ -437,7 +446,6 @@ draw_slider:
   %thumb_x = call float @layout_slider_x(i32 %br, float %tl, float %tr)
   %trk_top = fsub float %tcy, 2.0
   %trk_bot = fadd float %tcy, 2.0
-  %trk_rad = fmul float 2.0, %scale
 
   %is_pk = icmp eq i32 %pk, 1
   %is_pi = icmp eq i32 %pi, %i
@@ -466,7 +474,6 @@ draw_act:
 draw_thumb:
   %cx = fmul float %thumb_x, %scale
   %cy = fmul float %tcy, %scale
-  %outer_r = fmul float 1.000000e+01, %scale
   call void @lml_canvas_fill_circle(ptr %canvas, float %cx, float %cy, float %outer_r, i32 %to_rgb, float %to_a)
   call void @lml_canvas_stroke_circle(ptr %canvas, float %cx, float %cy, float %outer_r, float %scale, i32 %tb_rgb, float %tb_a)
   %ir1 = select i1 %is_hov, float 6.0, float 5.0
@@ -494,8 +501,6 @@ draw_foc:
   %fts = fmul float %ft, %scale
   %frs = fmul float %fr, %scale
   %fbs = fmul float %fb, %scale
-  %frad = fmul float 4.0, %scale
-  %fsw = fmul float 1.5, %scale
   call void @lml_canvas_stroke_rrect(ptr %canvas, float %fls, float %fts, float %frs, float %fbs, float %frad, float %fsw, i32 %fr_rgb, float %fr_a)
   br label %rnext
 
@@ -992,7 +997,6 @@ done:
 
 define dso_local void @render_paint_linux(ptr %target_cr, i32 %log_w_in, i32 %log_h_in, i32 %scale_in, ptr %layout, ptr %state) nounwind {
 entry:
-  %pal = alloca %struct.Palette, align 4
   %canvas = alloca %struct.LmlCanvas, align 8
 
   %in = load i32, ptr @g_cs_inited, align 4
@@ -1020,23 +1024,41 @@ begin:
 paint:
   %dmp = getelementptr %struct.RenderState, ptr %state, i64 0, i32 2
   %accp = getelementptr %struct.RenderState, ptr %state, i64 0, i32 3
-  %dm = load i32, ptr %dmp, align 4
+  %dm0 = load i32, ptr %dmp, align 4
+  %dm_b = icmp ne i32 %dm0, 0
+  %dm = zext i1 %dm_b to i32
   %acc = load i32, ptr %accp, align 4
-  call void @palette_build(ptr %pal, i32 %dm, i32 %acc)
+  %pv = load i32, ptr @g_pal_valid, align 4
+  %pd = load i32, ptr @g_pal_dark, align 4
+  %pa = load i32, ptr @g_pal_accent, align 4
+  %hit1 = icmp ne i32 %pv, 0
+  %hit2 = icmp eq i32 %pd, %dm
+  %hit3 = icmp eq i32 %pa, %acc
+  %hit12 = and i1 %hit1, %hit2
+  %pal_hit = and i1 %hit12, %hit3
+  br i1 %pal_hit, label %draw_passes, label %rebuild_pal
 
+rebuild_pal:
+  call void @palette_build(ptr @g_pal_cache, i32 %dm, i32 %acc)
+  store i32 1, ptr @g_pal_valid, align 4
+  store i32 %dm, ptr @g_pal_dark, align 4
+  store i32 %acc, ptr @g_pal_accent, align 4
+  br label %draw_passes
+
+draw_passes:
   ; Pass 1: SDF antialiased shapes
-  %wbg = call i32 @pal_rgb(ptr %pal, i32 0)
+  %wbg = call i32 @pal_rgb(ptr @g_pal_cache, i32 0)
   call void @lml_canvas_clear(ptr %canvas, i32 %wbg)
-  call void @draw_body_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale)
-  call void @draw_divider_shape(ptr %canvas, ptr %layout, ptr %pal, float %scale)
-  call void @draw_footer_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale)
+  call void @draw_body_shapes(ptr %canvas, ptr %layout, ptr %state, ptr @g_pal_cache, float %scale)
+  call void @draw_divider_shape(ptr %canvas, ptr %layout, ptr @g_pal_cache, float %scale)
+  call void @draw_footer_shapes(ptr %canvas, ptr %layout, ptr %state, ptr @g_pal_cache, float %scale)
 
   ; Pass 2: PangoCairo text + crisp Cairo vector footer icons
-  call void @draw_body_text(ptr %cr, ptr %layout, ptr %state, ptr %pal, float %scale)
-  call void @draw_footer_text_and_icons(ptr %cr, ptr %layout, ptr %state, ptr %pal, float %scale)
+  call void @draw_body_text(ptr %cr, ptr %layout, ptr %state, ptr @g_pal_cache, float %scale)
+  call void @draw_footer_text_and_icons(ptr %cr, ptr %layout, ptr %state, ptr @g_pal_cache, float %scale)
 
   ; Blit onto transparent GTK3 window with 8 DIP rounded corners + 1 DIP Fluent border
-  %brd_rgb = call i32 @pal_rgb(ptr %pal, i32 1)
+  %brd_rgb = call i32 @pal_rgb(ptr @g_pal_cache, i32 1)
   call void @lml_cairo_surface_blit_rounded(ptr @g_cs, ptr %target_cr, i32 %log_w, i32 %log_h, double 8.0, i32 %brd_rgb)
   br label %done
 

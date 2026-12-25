@@ -30,6 +30,7 @@ declare dllimport ptr @GetProcAddress(ptr, ptr)
 declare dllimport i32 @CloseHandle(ptr)
 declare dllimport ptr @CreateThread(ptr, i64, ptr, ptr, i32, ptr)
 declare dllimport i32 @WaitForSingleObject(ptr, i32)
+declare dllimport i32 @TerminateProcess(ptr, i32)
 declare dllimport i32 @GetExitCodeProcess(ptr, ptr)
 declare dllimport i32 @CreateProcessW(ptr, ptr, ptr, ptr, i32, i32, ptr, ptr, ptr, ptr)
 declare dllimport void @InitializeCriticalSection(ptr)
@@ -165,12 +166,12 @@ declare dllimport i32 @RegCloseKey(ptr)
 @g_single_mutex = private global ptr null, align 8
 
 ; Returns: 1 = acquired (proceed), 0 = already running (exit 0), -1 = error
-define dso_local i32 @single_instance_acquire() {
+define dso_local i32 @single_instance_acquire() nounwind {
   %r = call i32 @lml_single_instance_acquire(ptr @s_mutex_name, ptr @g_single_mutex)
   ret i32 %r
 }
 
-define dso_local i32 @theme_next_dark() {
+define dso_local i32 @theme_next_dark() nounwind {
   %sys = call i32 @lml_theme_system_dark()
   %apps = call i32 @lml_theme_apps_dark()
   %same = icmp eq i32 %sys, %apps
@@ -179,7 +180,7 @@ define dso_local i32 @theme_next_dark() {
   ret i32 %r
 }
 
-define private void @broadcast_theme_to_window(ptr %hwnd) {
+define private void @broadcast_theme_to_window(ptr %hwnd) nounwind {
   %lp_imm = ptrtoint ptr @s_immersive to i64
   %lp_sys = ptrtoint ptr @s_sys_light to i64
   %lp_app = ptrtoint ptr @s_apps_light to i64
@@ -195,7 +196,7 @@ define private void @broadcast_theme_to_window(ptr %hwnd) {
   ret void
 }
 
-define private void @update_per_user_params() {
+define private void @update_per_user_params() nounwind {
   %mod = call ptr @GetModuleHandleW(ptr @s_user32)
   %ok = icmp ne ptr %mod, null
   br i1 %ok, label %lookup, label %done
@@ -210,7 +211,7 @@ done:
   ret void
 }
 
-define dso_local i32 @theme_apply_windows(i32 %dark_mode) {
+define dso_local i32 @theme_apply_windows(i32 %dark_mode) nounwind {
 entry:
   %val = alloca i32, align 4
   %prev_sys = alloca i32, align 4
@@ -268,7 +269,7 @@ fail:
 }
 
 ; Exact match of UTF-16 string against expected, allowing trailing ASCII whitespace.
-define private i32 @wstr_eq_trimmed_tail(ptr %s, ptr %expected) {
+define private i32 @wstr_eq_trimmed_tail(ptr %s, ptr %expected) nounwind {
 entry:
   br label %cmp_loop
 cmp_loop:
@@ -305,7 +306,7 @@ no:
 
 ; Parses Win32 command line (skipping argv[0]) for exact helper flag.
 ; Returns: 1 = dark, 0 = light, -1 = not helper mode.
-define dso_local i32 @theme_parse_helper_args(ptr %cmdline) {
+define dso_local i32 @theme_parse_helper_args(ptr %cmdline) nounwind {
 entry:
   %is_null = icmp eq ptr %cmdline, null
   br i1 %is_null, label %not_helper, label %skip_lead
@@ -381,7 +382,7 @@ not_helper:
 }
 
 ; Returns: -1 = not helper mode (run app), 0 = helper succeeded (exit 0), 1 = helper failed (exit 1)
-define dso_local i32 @theme_run_helper_if_requested() {
+define dso_local i32 @theme_run_helper_if_requested() nounwind {
 entry:
   %cmd = call ptr @GetCommandLineW()
   %mode = call i32 @theme_parse_helper_args(ptr %cmd)
@@ -402,7 +403,7 @@ normal:
 @g_theme_toggle_req = private global i32 0, align 4
 @g_theme_toggle_ready = private global i32 0, align 4
 
-define private i32 @theme_watch_thread(ptr %unused) {
+define private i32 @theme_watch_thread(ptr %unused) nounwind {
 entry:
   %key = alloca ptr, align 8
   %hkcu = inttoptr i64 -2147483647 to ptr
@@ -426,10 +427,10 @@ done:
   ret i32 0
 }
 
-define private i32 @theme_toggle_thread(ptr %unused) {
+define private i32 @theme_toggle_thread(ptr %unused) nounwind {
 entry:
-  %exe = alloca [300 x i16], align 2
-  %cmdline = alloca [360 x i16], align 2
+  %exe = alloca [520 x i16], align 2
+  %cmdline = alloca [580 x i16], align 2
   %si = alloca [104 x i8], align 8
   %pi = alloca [24 x i8], align 8
   %ec = alloca i32, align 4
@@ -450,16 +451,18 @@ take:
 
   ; Compute target dark mode & spawn isolated helper subprocess
   %target_dark = call i32 @theme_next_dark()
-  %exe_len = call i32 @GetModuleFileNameW(ptr null, ptr %exe, i32 300)
-  %exe_ok = icmp ugt i32 %exe_len, 0
+  %exe_len = call i32 @GetModuleFileNameW(ptr null, ptr %exe, i32 520)
+  %exe_gt0 = icmp ugt i32 %exe_len, 0
+  %exe_fit = icmp ult i32 %exe_len, 520
+  %exe_ok = and i1 %exe_gt0, %exe_fit
   br i1 %exe_ok, label %build_cmd, label %report_fail
 build_cmd:
-  %c1 = call i32 @lml_wstr_copy(ptr %cmdline, i32 360, ptr @s_quote)
-  %c2 = call i32 @lml_wstr_append(ptr %cmdline, i32 360, ptr %exe)
-  %c3 = call i32 @lml_wstr_append(ptr %cmdline, i32 360, ptr @s_quote_sp)
+  %c1 = call i32 @lml_wstr_copy(ptr %cmdline, i32 580, ptr @s_quote)
+  %c2 = call i32 @lml_wstr_append(ptr %cmdline, i32 580, ptr %exe)
+  %c3 = call i32 @lml_wstr_append(ptr %cmdline, i32 580, ptr @s_quote_sp)
   %td_b = icmp ne i32 %target_dark, 0
   %arg = select i1 %td_b, ptr @s_helper_dark, ptr @s_helper_light
-  %c4 = call i32 @lml_wstr_append(ptr %cmdline, i32 360, ptr %arg)
+  %c4 = call i32 @lml_wstr_append(ptr %cmdline, i32 580, ptr %arg)
 
   %z1 = call ptr @memset(ptr %si, i32 0, i64 104)
   %z2 = call ptr @memset(ptr %pi, i32 0, i64 24)
@@ -477,9 +480,12 @@ wait_proc:
   %wr = call i32 @WaitForSingleObject(ptr %hproc, i32 15000)
   store i32 1, ptr %ec, align 4
   %w_ok = icmp eq i32 %wr, 0
-  br i1 %w_ok, label %read_ec, label %close_proc
+  br i1 %w_ok, label %read_ec, label %kill_proc
 read_ec:
   %gec = call i32 @GetExitCodeProcess(ptr %hproc, ptr %ec)
+  br label %close_proc
+kill_proc:
+  %tp = call i32 @TerminateProcess(ptr %hproc, i32 1)
   br label %close_proc
 close_proc:
   %cl1 = call i32 @CloseHandle(ptr %hthr)
@@ -494,7 +500,7 @@ report_fail:
   br label %wait_loop
 }
 
-define dso_local void @theme_start_workers() {
+define dso_local void @theme_start_workers() nounwind {
   call void @InitializeCriticalSection(ptr @g_theme_cs)
   call void @InitializeConditionVariable(ptr @g_theme_cv)
   %t1 = call ptr @CreateThread(ptr null, i64 0, ptr @theme_watch_thread, ptr null, i32 0, ptr null)
@@ -515,7 +521,7 @@ done:
   ret void
 }
 
-define dso_local void @theme_request_toggle() {
+define dso_local void @theme_request_toggle() nounwind {
 entry:
   %ready = load i32, ptr @g_theme_toggle_ready, align 4
   %ok = icmp ne i32 %ready, 0
@@ -548,7 +554,7 @@ fail_no_worker:
 @g_mouse_init_cv = private global [8 x i8] zeroinitializer, align 8
 @g_poll_prev = private global [3 x i32] zeroinitializer, align 4
 
-define private i32 @point_in_notification_area(i32 %x, i32 %y) {
+define private i32 @point_in_notification_area(i32 %x, i32 %y) nounwind {
 entry:
   %cls = alloca [64 x i16], align 2
   %pt = call i64 @lml_pack_win32_point(i32 %x, i32 %y)
@@ -578,7 +584,7 @@ no:
   ret i32 0
 }
 
-define private i64 @mouse_hook_proc(i32 %code, i64 %wparam, i64 %lparam) {
+define private i64 @mouse_hook_proc(i32 %code, i64 %wparam, i64 %lparam) nounwind {
 entry:
   %neg = icmp slt i32 %code, 0
   br i1 %neg, label %chain, label %dispatch
@@ -652,7 +658,7 @@ chain:
   ret i64 %res
 }
 
-define private i32 @mouse_hook_thread(ptr %unused) {
+define private i32 @mouse_hook_thread(ptr %unused) nounwind {
 entry:
   %msg = alloca [48 x i8], align 8
   %mod = call ptr @GetModuleHandleW(ptr null)
@@ -676,7 +682,7 @@ done:
   ret i32 0
 }
 
-define dso_local void @mouse_watcher_init() {
+define dso_local void @mouse_watcher_init() nounwind {
 entry:
   call void @InitializeCriticalSection(ptr @g_mouse_cs)
   call void @InitializeConditionVariable(ptr @g_mouse_init_cv)
@@ -709,14 +715,14 @@ done:
   ret void
 }
 
-define dso_local i32 @mouse_watcher_needs_polling() {
+define dso_local i32 @mouse_watcher_needs_polling() nounwind {
   %ok = load atomic i32, ptr @g_mouse_hook_ok acquire, align 4
   %need = icmp eq i32 %ok, 0
   %r = zext i1 %need to i32
   ret i32 %r
 }
 
-define dso_local void @mouse_watcher_set_watching(i32 %watching) {
+define dso_local void @mouse_watcher_set_watching(i32 %watching) nounwind {
   call void @EnterCriticalSection(ptr @g_mouse_cs)
   store i32 %watching, ptr @g_mouse_watching, align 4
   ; Drain queued clicks
@@ -741,7 +747,7 @@ define dso_local void @mouse_watcher_set_watching(i32 %watching) {
   ret void
 }
 
-define dso_local i64 @mouse_watcher_latest_click_id() {
+define dso_local i64 @mouse_watcher_latest_click_id() nounwind {
   call void @EnterCriticalSection(ptr @g_mouse_cs)
   %id = load i64, ptr @g_mouse_latest_id, align 8
   call void @LeaveCriticalSection(ptr @g_mouse_cs)
@@ -749,7 +755,7 @@ define dso_local i64 @mouse_watcher_latest_click_id() {
 }
 
 ; Pops next click into (out_id, out_x, out_y). Returns 1 if an event was returned, 0 otherwise.
-define dso_local i32 @mouse_watcher_try_recv(ptr %out_id, ptr %out_x, ptr %out_y) {
+define dso_local i32 @mouse_watcher_try_recv(ptr %out_id, ptr %out_x, ptr %out_y) nounwind {
 entry:
   %vks = alloca [3 x i32], align 4
   %pt = alloca %struct.Point, align 4

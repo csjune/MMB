@@ -98,7 +98,6 @@ declare i32 @layout_scrollbar(ptr, float, ptr)
 declare float @layout_slider_x(i32, float, float)
 
 declare dllimport ptr @SelectObject(ptr, ptr)
-declare dllimport i32 @GdiFlush()
 declare dllimport i32 @SetBkMode(ptr, i32)
 declare dllimport i32 @SetTextColor(ptr, i32)
 declare dllimport i32 @SaveDC(ptr)
@@ -110,9 +109,13 @@ declare dllimport i32 @DrawTextW(ptr, ptr, i32, ptr, i32)
 ; Globals & UTF-16 constants
 ; ============================================================================
 
-; Lazy DIB surface & GDI font cache (dropped when popup closes -> zero idle pixel memory)
+; Lazy DIB surface, GDI font cache, and cached Fluent palette
 @g_dib = internal global %struct.LmlDib zeroinitializer, align 8
 @g_font_cache = internal global %struct.LmlFontCache zeroinitializer, align 8
+@g_pal_cache = internal global %struct.Palette zeroinitializer, align 4
+@g_pal_valid = internal global i32 0, align 4
+@g_pal_dark = internal global i32 0, align 4
+@g_pal_accent = internal global i32 0, align 4
 
 ; 0: body (Segoe UI 14 DIP), 1: status (Segoe UI 12 DIP), 2: icon (Segoe Fluent/MDL2 20 DIP)
 @g_font_specs = private unnamed_addr constant [3 x %struct.LmlFontSpec] [
@@ -124,13 +127,11 @@ declare dllimport i32 @DrawTextW(ptr, ptr, i32, ptr, i32)
 @w_refreshing = private unnamed_addr constant [23 x i16] [i16 82, i16 101, i16 102, i16 114, i16 101, i16 115, i16 104, i16 105, i16 110, i16 103, i16 32, i16 109, i16 111, i16 110, i16 105, i16 116, i16 111, i16 114, i16 115, i16 46, i16 46, i16 46, i16 0], align 2 ; "Refreshing monitors..."
 @w_no_monitors = private unnamed_addr constant [30 x i16] [i16 78, i16 111, i16 32, i16 97, i16 100, i16 106, i16 117, i16 115, i16 116, i16 97, i16 98, i16 108, i16 101, i16 32, i16 109, i16 111, i16 110, i16 105, i16 116, i16 111, i16 114, i16 115, i16 32, i16 102, i16 111, i16 117, i16 110, i16 100, i16 46, i16 0], align 2 ; "No adjustable monitors found."
 
-@g_ticks = private unnamed_addr constant [5 x i32] [i32 0, i32 25, i32 50, i32 75, i32 100], align 4
-
 ; ============================================================================
 ; Palette construction
 ; ============================================================================
 
-define internal void @pal_set(ptr %pal, i32 %idx, i32 %rgb, float %a) {
+define internal void @pal_set(ptr %pal, i32 %idx, i32 %rgb, float %a) nounwind {
   %i64 = zext i32 %idx to i64
   %cp = getelementptr %struct.Palette, ptr %pal, i64 0, i32 0, i64 %i64, i32 0
   %ap = getelementptr %struct.Palette, ptr %pal, i64 0, i32 0, i64 %i64, i32 1
@@ -139,21 +140,21 @@ define internal void @pal_set(ptr %pal, i32 %idx, i32 %rgb, float %a) {
   ret void
 }
 
-define internal i32 @pal_rgb(ptr %pal, i32 %idx) {
+define internal i32 @pal_rgb(ptr %pal, i32 %idx) nounwind {
   %i64 = zext i32 %idx to i64
   %cp = getelementptr %struct.Palette, ptr %pal, i64 0, i32 0, i64 %i64, i32 0
   %v = load i32, ptr %cp, align 4
   ret i32 %v
 }
 
-define internal float @pal_a(ptr %pal, i32 %idx) {
+define internal float @pal_a(ptr %pal, i32 %idx) nounwind {
   %i64 = zext i32 %idx to i64
   %ap = getelementptr %struct.Palette, ptr %pal, i64 0, i32 0, i64 %i64, i32 1
   %v = load float, ptr %ap, align 4
   ret float %v
 }
 
-define internal void @palette_build(ptr %pal, i32 %dark_mode, i32 %accent_rgb) {
+define internal void @palette_build(ptr %pal, i32 %dark_mode, i32 %accent_rgb) nounwind {
 entry:
   %is_dark = icmp ne i32 %dark_mode, 0
   %hf = select i1 %is_dark, float 0x3FED70A3E0000000, float 0x3FECCCCCC0000000 ; 0.92 vs 0.90
@@ -222,7 +223,7 @@ light:
 ; Text helpers (ClearType DrawTextW)
 ; ============================================================================
 
-define internal void @to_win32_rect(ptr %rf, float %scale, ptr %out) {
+define internal void @to_win32_rect(ptr %rf, float %scale, ptr %out) nounwind {
   %lp = getelementptr %struct.RectF, ptr %rf, i64 0, i32 0
   %tp = getelementptr %struct.RectF, ptr %rf, i64 0, i32 1
   %rp = getelementptr %struct.RectF, ptr %rf, i64 0, i32 2
@@ -250,7 +251,7 @@ define internal void @to_win32_rect(ptr %rf, float %scale, ptr %out) {
   ret void
 }
 
-define internal void @draw_text_line(ptr %dc, ptr %wstr, i32 %len, ptr %rc, i32 %rgb, i32 %flags) {
+define internal void @draw_text_line(ptr %dc, ptr %wstr, i32 %len, ptr %rc, i32 %rgb, i32 %flags) nounwind {
 entry:
   %has_len = icmp sgt i32 %len, 0
   %lp = getelementptr %struct.Rect, ptr %rc, i64 0, i32 0
@@ -275,7 +276,7 @@ done:
   ret void
 }
 
-define internal void @draw_text_centered_wrap(ptr %dc, ptr %wstr, i32 %len, ptr %rc, i32 %rgb) {
+define internal void @draw_text_centered_wrap(ptr %dc, ptr %wstr, i32 %len, ptr %rc, i32 %rgb) nounwind {
 entry:
   %meas = alloca %struct.Rect, align 4
   %tgt = alloca %struct.Rect, align 4
@@ -330,7 +331,7 @@ done:
 ; ============================================================================
 
 ; Resolves button (idx: 0=Sync, 1=Theme, 2=Refresh) palette indices into out[0..2] (fill, border, fg)
-define internal void @button_palette_indices(i32 %btn_idx, ptr %state, ptr %out_fill, ptr %out_border, ptr %out_fg) {
+define internal void @button_palette_indices(i32 %btn_idx, ptr %state, ptr %out_fill, ptr %out_border, ptr %out_fg) nounwind {
 entry:
   %sync_p = getelementptr %struct.RenderState, ptr %state, i64 0, i32 4
   %ref_p = getelementptr %struct.RenderState, ptr %state, i64 0, i32 5
@@ -401,7 +402,7 @@ normal_st:
 ; Pass 1: Shape Drawing
 ; ============================================================================
 
-define internal void @draw_body_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale) {
+define internal void @draw_body_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale) nounwind {
 entry:
   %row = alloca %struct.RowLayout, align 4
   %sbl = alloca %struct.ScrollbarLayout, align 4
@@ -460,6 +461,12 @@ clip_setup:
   %fr_rgb = call i32 @pal_rgb(ptr %pal, i32 23)
   %fr_a = call float @pal_a(ptr %pal, i32 23)
 
+  ; Hoist scale-derived loop-invariant constants
+  %trk_rad = fmul float 2.0, %scale
+  %outer_r = fmul float 1.000000e+01, %scale ; THUMB_OUTER_RADIUS = 10.0
+  %frad = fmul float 4.0, %scale
+  %fsw = fmul float 1.5, %scale
+
   br label %rloop
 
 rloop:
@@ -485,22 +492,22 @@ draw_row:
   %tr = load float, ptr %trp, align 4
   %tcy = load float, ptr %tcyp, align 4
   %ttop = load float, ptr %ttp, align 4
+  %ty_b = fadd float %ttop, 7.0
+  %tys = fmul float %ttop, %scale
+  %tybs = fmul float %ty_b, %scale
+  %tspan = fsub float %tr, %tl
+  %tstep = fmul float %tspan, 2.500000e-01
   br label %tick_loop
 
 tick_loop:
   %ti = phi i32 [ 0, %draw_row ], [ %ti1, %tick_loop ]
-  %ti64 = zext i32 %ti to i64
-  %tvp = getelementptr [5 x i32], ptr @g_ticks, i64 0, i64 %ti64
-  %tv = load i32, ptr %tvp, align 4
-  %tx0 = call float @layout_slider_x(i32 %tv, float %tl, float %tr)
+  %tx0 = phi float [ %tl, %draw_row ], [ %tx_next, %tick_loop ]
   %tx = fsub float %tx0, 1.0 ; TICK_WIDTH * 0.5 = 1.0
   %tx_r = fadd float %tx, 2.0
-  %ty_b = fadd float %ttop, 7.0
   %txs = fmul float %tx, %scale
-  %tys = fmul float %ttop, %scale
   %txrs = fmul float %tx_r, %scale
-  %tybs = fmul float %ty_b, %scale
   call void @lml_canvas_fill_rect(ptr %canvas, float %txs, float %tys, float %txrs, float %tybs, i32 %tick_rgb, float %tick_a)
+  %tx_next = fadd float %tx0, %tstep
   %ti1 = add i32 %ti, 1
   %tmore = icmp slt i32 %ti1, 5
   br i1 %tmore, label %tick_loop, label %draw_slider
@@ -512,7 +519,6 @@ draw_slider:
   %thumb_x = call float @layout_slider_x(i32 %br, float %tl, float %tr)
   %trk_top = fsub float %tcy, 2.0
   %trk_bot = fadd float %tcy, 2.0
-  %trk_rad = fmul float 2.0, %scale
 
   %is_pk = icmp eq i32 %pk, 1
   %is_pi = icmp eq i32 %pi, %i
@@ -543,7 +549,6 @@ draw_act:
 draw_thumb:
   %cx = fmul float %thumb_x, %scale
   %cy = fmul float %tcy, %scale
-  %outer_r = fmul float 1.000000e+01, %scale ; THUMB_OUTER_RADIUS = 10.0
   call void @lml_canvas_fill_circle(ptr %canvas, float %cx, float %cy, float %outer_r, i32 %to_rgb, float %to_a)
   call void @lml_canvas_stroke_circle(ptr %canvas, float %cx, float %cy, float %outer_r, float %scale, i32 %tb_rgb, float %tb_a)
 
@@ -573,8 +578,6 @@ draw_foc:
   %fts = fmul float %ft, %scale
   %frs = fmul float %fr, %scale
   %fbs = fmul float %fb, %scale
-  %frad = fmul float 4.0, %scale
-  %fsw = fmul float 1.5, %scale
   call void @lml_canvas_stroke_rrect(ptr %canvas, float %fls, float %fts, float %frs, float %fbs, float %frad, float %fsw, i32 %fr_rgb, float %fr_a)
   br label %rnext
 
@@ -622,7 +625,7 @@ done:
   ret void
 }
 
-define internal void @draw_divider_shape(ptr %canvas, ptr %layout, ptr %pal, float %scale) {
+define internal void @draw_divider_shape(ptr %canvas, ptr %layout, ptr %pal, float %scale) nounwind {
   %lp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 3, i32 0
   %tp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 3, i32 1
   %rp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 3, i32 2
@@ -641,7 +644,7 @@ define internal void @draw_divider_shape(ptr %canvas, ptr %layout, ptr %pal, flo
   ret void
 }
 
-define internal ptr @layout_button_rect_ptr(ptr %layout, i32 %btn_idx) {
+define internal ptr @layout_button_rect_ptr(ptr %layout, i32 %btn_idx) nounwind {
 entry:
   %is0 = icmp eq i32 %btn_idx, 0
   br i1 %is0, label %b0, label %chk1
@@ -659,7 +662,7 @@ b2:
   ret ptr %p2
 }
 
-define internal void @draw_footer_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale) {
+define internal void @draw_footer_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale) nounwind {
 entry:
   %fi_p = alloca i32, align 4
   %bi_p = alloca i32, align 4
@@ -732,7 +735,7 @@ done:
   ret void
 }
 
-define internal void @draw_window_border(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale) {
+define internal void @draw_window_border(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale) nounwind {
   %wp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 0
   %hp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 1
   %w = load float, ptr %wp, align 4
@@ -759,7 +762,7 @@ define internal void @draw_window_border(ptr %canvas, ptr %layout, ptr %state, p
 ; Pass 2: ClearType Text Drawing
 ; ============================================================================
 
-define internal void @draw_body_text(ptr %dc, ptr %fbody, ptr %layout, ptr %state, ptr %pal, float %scale) {
+define internal void @draw_body_text(ptr %dc, ptr %fbody, ptr %layout, ptr %state, ptr %pal, float %scale) nounwind {
 entry:
   %rc = alloca %struct.Rect, align 4
   %row = alloca %struct.RowLayout, align 4
@@ -858,7 +861,7 @@ restore_font:
   ret void
 }
 
-define internal void @draw_footer_text(ptr %dc, ptr %fst, ptr %ficon, ptr %layout, ptr %state, ptr %pal, float %scale) {
+define internal void @draw_footer_text(ptr %dc, ptr %fst, ptr %ficon, ptr %layout, ptr %state, ptr %pal, float %scale) nounwind {
 entry:
   %rc = alloca %struct.Rect, align 4
   %grf = alloca %struct.RectF, align 4
@@ -952,13 +955,13 @@ end_icons:
 ; Public Renderer Entry Points
 ; ============================================================================
 
-define dso_local void @render_destroy() {
+define dso_local void @render_destroy() nounwind {
   call void @lml_dib_destroy(ptr @g_dib)
   call void @lml_font_cache_destroy(ptr @g_font_cache)
   ret void
 }
 
-define dso_local void @render_resize(i32 %w_in, i32 %h_in) {
+define dso_local void @render_resize(i32 %w_in, i32 %h_in) nounwind {
 entry:
   %w = call i32 @lml_iclamp(i32 %w_in, i32 1, i32 10000)
   %h = call i32 @lml_iclamp(i32 %h_in, i32 1, i32 10000)
@@ -977,9 +980,8 @@ done:
   ret void
 }
 
-define dso_local void @render_paint(ptr %target_hdc, i32 %w_in, i32 %h_in, float %dpi, ptr %layout, ptr %state) {
+define dso_local void @render_paint(ptr %target_hdc, i32 %w_in, i32 %h_in, float %dpi, ptr %layout, ptr %state) nounwind {
 entry:
-  %pal = alloca %struct.Palette, align 4
   %canvas = alloca %struct.LmlCanvas, align 8
 
   %w = call i32 @lml_iclamp(i32 %w_in, i32 1, i32 10000)
@@ -1002,25 +1004,41 @@ paint:
 
   %dmp = getelementptr %struct.RenderState, ptr %state, i64 0, i32 2
   %accp = getelementptr %struct.RenderState, ptr %state, i64 0, i32 3
-  %dm = load i32, ptr %dmp, align 4
+  %dm0 = load i32, ptr %dmp, align 4
+  %dm_b = icmp ne i32 %dm0, 0
+  %dm = zext i1 %dm_b to i32
   %acc = load i32, ptr %accp, align 4
-  call void @palette_build(ptr %pal, i32 %dm, i32 %acc)
+  %pv = load i32, ptr @g_pal_valid, align 4
+  %pd = load i32, ptr @g_pal_dark, align 4
+  %pa = load i32, ptr @g_pal_accent, align 4
+  %hit1 = icmp ne i32 %pv, 0
+  %hit2 = icmp eq i32 %pd, %dm
+  %hit3 = icmp eq i32 %pa, %acc
+  %hit12 = and i1 %hit1, %hit2
+  %pal_hit = and i1 %hit12, %hit3
+  br i1 %pal_hit, label %draw_passes, label %rebuild_pal
 
-  %fl = call i32 @GdiFlush()
+rebuild_pal:
+  call void @palette_build(ptr @g_pal_cache, i32 %dm, i32 %acc)
+  store i32 1, ptr @g_pal_valid, align 4
+  store i32 %dm, ptr @g_pal_dark, align 4
+  store i32 %acc, ptr @g_pal_accent, align 4
+  br label %draw_passes
 
-  ; Pass 1: SDF antialiased shapes
+draw_passes:
+  ; Pass 1: SDF antialiased shapes (lml_dib_begin_canvas flushes GDI internally)
   call void @lml_dib_begin_canvas(ptr @g_dib, ptr %canvas, i32 %w, i32 %h)
-  %wbg = call i32 @pal_rgb(ptr %pal, i32 0)
+  %wbg = call i32 @pal_rgb(ptr @g_pal_cache, i32 0)
   call void @lml_canvas_clear(ptr %canvas, i32 %wbg)
-  call void @draw_body_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale)
-  call void @draw_divider_shape(ptr %canvas, ptr %layout, ptr %pal, float %scale)
-  call void @draw_footer_shapes(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale)
-  call void @draw_window_border(ptr %canvas, ptr %layout, ptr %state, ptr %pal, float %scale)
+  call void @draw_body_shapes(ptr %canvas, ptr %layout, ptr %state, ptr @g_pal_cache, float %scale)
+  call void @draw_divider_shape(ptr %canvas, ptr %layout, ptr @g_pal_cache, float %scale)
+  call void @draw_footer_shapes(ptr %canvas, ptr %layout, ptr %state, ptr @g_pal_cache, float %scale)
+  call void @draw_window_border(ptr %canvas, ptr %layout, ptr %state, ptr @g_pal_cache, float %scale)
 
   ; Pass 2: ClearType text via GDI DrawTextW
   %bk = call i32 @SetBkMode(ptr %dc, i32 1) ; TRANSPARENT
-  call void @draw_body_text(ptr %dc, ptr %fbody, ptr %layout, ptr %state, ptr %pal, float %scale)
-  call void @draw_footer_text(ptr %dc, ptr %fstatus, ptr %ficon, ptr %layout, ptr %state, ptr %pal, float %scale)
+  call void @draw_body_text(ptr %dc, ptr %fbody, ptr %layout, ptr %state, ptr @g_pal_cache, float %scale)
+  call void @draw_footer_text(ptr %dc, ptr %fstatus, ptr %ficon, ptr %layout, ptr %state, ptr @g_pal_cache, float %scale)
 
   ; Single flicker-free BitBlt to window DC
   %blt = call i32 @lml_dib_present(ptr @g_dib, ptr %target_hdc, i32 %w, i32 %h)

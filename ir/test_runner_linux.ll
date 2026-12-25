@@ -19,6 +19,12 @@
   %struct.RectF,
   float, float
 }
+%struct.ScrollbarLayout = type {
+  %struct.RectF,
+  %struct.RectF,
+  %struct.RectF,
+  float
+}
 %struct.MonitorItem = type { [160 x i16], [128 x i16], i32, i32, i32, i32 }
 %struct.BrightnessUpdate = type { i64, [160 x i16], i32 }
 %struct.ApplyOutcome = type { i64, [160 x i16], i32, i32, i32, i32 }
@@ -104,6 +110,7 @@ declare i32 @wheel_accumulate(ptr, i32)
 declare void @state_replace_snapshots(i64, ptr, i32)
 declare void @state_clear()
 declare i32 @state_update_brightness(ptr, i32, i32)
+declare i32 @state_scroll_all(i32, i32)
 declare i32 @state_take_pending(ptr, i32)
 declare i32 @state_reconcile_apply(ptr, i32)
 declare i32 @state_brightness_for(ptr)
@@ -112,14 +119,17 @@ declare i32 @req_request_refresh(ptr)
 declare void @req_track(i64, ptr, i32)
 declare void @req_mark_started(i64, i64)
 declare i32 @req_check_timeout(i64)
+declare i32 @req_next_timeout_ms(i64)
 declare i64 @req_complete_refresh()
 declare i32 @req_finish(i64)
 declare i32 @req_collect_inflight(ptr, i32)
 declare void @req_reset()
 declare float @layout_popup_height_for_count(i32)
 declare void @layout_compute(float, i32, ptr)
+declare i32 @layout_scrollbar(ptr, float, ptr)
 declare i32 @layout_slider_value(float, float, float)
 declare i32 @layout_hit_test(ptr, float, float, i32, i32, float, ptr)
+declare float @layout_scroll_for_thumb(float, ptr)
 
 ; lml-ext/gfx
 declare i32 @lml_color_to_colorref(i32)
@@ -179,6 +189,7 @@ declare i32 @usleep(i32)
 @msg_t10 = private unnamed_addr constant [36 x i8] c"live theme & Linux monitor discover\00", align 1
 @msg_t11 = private unnamed_addr constant [39 x i8] c"end-to-end Cairo/Pango/SDF popup paint\00", align 1
 @msg_t12 = private unnamed_addr constant [34 x i8] c"background pthread monitor worker\00", align 1
+@msg_t13 = private unnamed_addr constant [38 x i8] c"edge cases: scroll, queue & scrollbar\00", align 1
 
 @w_abc = private unnamed_addr constant [4 x i16] [i16 97, i16 98, i16 99, i16 0], align 2
 @w_ABC = private unnamed_addr constant [4 x i16] [i16 65, i16 66, i16 67, i16 0], align 2
@@ -698,7 +709,7 @@ entry:
   %surf = call ptr @cairo_image_surface_create(i32 0, i32 348, i32 148)
   %cr = call ptr @cairo_create(ptr %surf)
   call void @layout_compute(float 1.480000e+02, i32 1, ptr %layout)
-  %z1 = call ptr @memset(ptr %rs, i32 0, i64 80)
+  store %struct.RenderState zeroinitializer, ptr %rs, align 8
   %r0 = getelementptr %struct.RenderState, ptr %rs, i64 0, i32 0
   %r1 = getelementptr %struct.RenderState, ptr %rs, i64 0, i32 1
   %r2 = getelementptr %struct.RenderState, ptr %rs, i64 0, i32 2
@@ -714,6 +725,8 @@ entry:
   store ptr @w_ver, ptr %r7, align 8
   store i32 1, ptr %r15, align 4
 
+  call void @render_paint_linux(ptr %cr, i32 348, i32 148, i32 2, ptr %layout, ptr %rs)
+  ; Second paint exercises palette cache hit path
   call void @render_paint_linux(ptr %cr, i32 348, i32 148, i32 2, ptr %layout, ptr %rs)
   call void @cairo_surface_flush(ptr %surf)
   %px = call ptr @cairo_image_surface_get_data(ptr %surf)
@@ -734,7 +747,28 @@ scan:
   %fg1 = add i32 %fg_c, %fa
   %i1 = add i64 %i, 1
   %more = icmp ult i64 %i1, %n
-  br i1 %more, label %scan, label %done_scan
+  br i1 %more, label %scan, label %paint_light
+
+paint_light:
+  ; Third paint switches to light mode + different accent (verifies palette cache invalidation)
+  store i32 0, ptr %r2, align 4
+  store i32 26560, ptr %r3, align 4
+  call void @render_paint_linux(ptr %cr, i32 348, i32 148, i32 2, ptr %layout, ptr %rs)
+  call void @cairo_surface_flush(ptr %surf)
+  br label %scan_light
+
+scan_light:
+  %li = phi i64 [ 0, %paint_light ], [ %li1, %scan_light ]
+  %lbg_c = phi i32 [ 0, %paint_light ], [ %lbg1, %scan_light ]
+  %lep = getelementptr i32, ptr %px, i64 %li
+  %lv = load i32, ptr %lep, align 4
+  %lv_rgb = and i32 %lv, 16777215
+  %is_lbg = icmp eq i32 %lv_rgb, 15987699 ; 0xF3F3F3
+  %lba = zext i1 %is_lbg to i32
+  %lbg1 = add i32 %lbg_c, %lba
+  %li1 = add i64 %li, 1
+  %lmore = icmp ult i64 %li1, %n
+  br i1 %lmore, label %scan_light, label %done_scan
 
 done_scan:
   call void @render_destroy()
@@ -743,7 +777,9 @@ done_scan:
   call void @state_clear()
   %ok1 = icmp sgt i32 %bg1, 10000
   %ok2 = icmp sgt i32 %fg1, 1000
-  %res = and i1 %ok1, %ok2
+  %ok3 = icmp sgt i32 %lbg1, 10000
+  %ok12 = and i1 %ok1, %ok2
+  %res = and i1 %ok12, %ok3
   ret i1 %res
 }
 
@@ -809,6 +845,147 @@ fail:
   ret i1 false
 }
 
+define internal i1 @test_13_edge_cases() nounwind {
+entry:
+  %layout = alloca %struct.PopupLayout, align 4
+  %sbl = alloca %struct.ScrollbarLayout, align 4
+
+  ; 1. O(1) scroll math edge cases: 0, INT_MIN, INT_MAX, extreme steps & out-of-range current
+  %s0 = call i32 @state_brightness_after_scroll(i32 37, i32 0)
+  %smin = call i32 @state_brightness_after_scroll(i32 50, i32 -2147483648)
+  %smax = call i32 @state_brightness_after_scroll(i32 50, i32 2147483647)
+  %sneg = call i32 @state_brightness_after_scroll(i32 -100, i32 2)
+  %shi = call i32 @state_brightness_after_scroll(i32 106, i32 -2)
+  %ok_s0 = icmp eq i32 %s0, 37
+  %ok_smin = icmp eq i32 %smin, 0
+  %ok_smax = icmp eq i32 %smax, 100
+  %ok_sneg = icmp eq i32 %sneg, 5
+  %ok_shi = icmp eq i32 %shi, 95
+
+  ; 2. state_scroll_all sync vs independent + reconcile failure revert when has_effective=0
+  %sn0_id = getelementptr [16 x %struct.SnapshotItem], ptr @g_snaps, i64 0, i64 0, i32 0, i64 0
+  %sn0_nm = getelementptr [16 x %struct.SnapshotItem], ptr @g_snaps, i64 0, i64 0, i32 1, i64 0
+  %sn0_br = getelementptr [16 x %struct.SnapshotItem], ptr @g_snaps, i64 0, i64 0, i32 2
+  %sn1_id = getelementptr [16 x %struct.SnapshotItem], ptr @g_snaps, i64 0, i64 1, i32 0, i64 0
+  %sn1_nm = getelementptr [16 x %struct.SnapshotItem], ptr @g_snaps, i64 0, i64 1, i32 1, i64 0
+  %sn1_br = getelementptr [16 x %struct.SnapshotItem], ptr @g_snaps, i64 0, i64 1, i32 2
+  %c1 = call i32 @lml_wstr_copy(ptr %sn0_id, i32 160, ptr @w_m1_id)
+  %c2 = call i32 @lml_wstr_copy(ptr %sn0_nm, i32 128, ptr @w_dell)
+  store i32 70, ptr %sn0_br, align 4
+  %c3 = call i32 @lml_wstr_copy(ptr %sn1_id, i32 160, ptr @w_m2_id)
+  %c4 = call i32 @lml_wstr_copy(ptr %sn1_nm, i32 128, ptr @w_lg)
+  store i32 40, ptr %sn1_br, align 4
+  call void @state_replace_snapshots(i64 5, ptr @g_snaps, i32 2)
+
+  %sa1 = call i32 @state_scroll_all(i32 1, i32 1)
+  %b1_sy = call i32 @state_brightness_for(ptr @w_m1_id)
+  %b2_sy = call i32 @state_brightness_for(ptr @w_m2_id)
+  call void @state_replace_snapshots(i64 5, ptr @g_snaps, i32 2)
+  %sa2 = call i32 @state_scroll_all(i32 -1, i32 0)
+  %b1_in = call i32 @state_brightness_for(ptr @w_m1_id)
+  %b2_in = call i32 @state_brightness_for(ptr @w_m2_id)
+  %np = call i32 @state_take_pending(ptr @g_upds, i32 16)
+
+  %o0_g = getelementptr [16 x %struct.ApplyOutcome], ptr @g_outs, i64 0, i64 0, i32 0
+  %o0_id = getelementptr [16 x %struct.ApplyOutcome], ptr @g_outs, i64 0, i64 0, i32 1, i64 0
+  %o0_rq = getelementptr [16 x %struct.ApplyOutcome], ptr @g_outs, i64 0, i64 0, i32 2
+  %o0_ef = getelementptr [16 x %struct.ApplyOutcome], ptr @g_outs, i64 0, i64 0, i32 3
+  %o0_he = getelementptr [16 x %struct.ApplyOutcome], ptr @g_outs, i64 0, i64 0, i32 4
+  %o0_fl = getelementptr [16 x %struct.ApplyOutcome], ptr @g_outs, i64 0, i64 0, i32 5
+  store i64 5, ptr %o0_g, align 8
+  %c5 = call i32 @lml_wstr_copy(ptr %o0_id, i32 160, ptr @w_m1_id)
+  store i32 65, ptr %o0_rq, align 4
+  store i32 0, ptr %o0_ef, align 4
+  store i32 0, ptr %o0_he, align 4
+  store i32 1, ptr %o0_fl, align 4
+  %errs = call i32 @state_reconcile_apply(ptr @g_outs, i32 1)
+  %b1_rev = call i32 @state_brightness_for(ptr @w_m1_id)
+  call void @state_clear()
+
+  %ok_sy = icmp eq i32 %b1_sy, 75
+  %ok_sy2 = icmp eq i32 %b2_sy, 75
+  %ok_in1 = icmp eq i32 %b1_in, 65
+  %ok_in2 = icmp eq i32 %b2_in, 35
+  %ok_rev = icmp eq i32 %b1_rev, 70
+  %ok_errs = icmp eq i32 %errs, 1
+
+  ; 3. req_check_timeout & req_next_timeout_ms unsigned underflow + 8-slot queue
+  call void @req_reset()
+  call void @req_track(i64 10, ptr null, i32 0)
+  call void @req_mark_started(i64 10, i64 0)
+  %tu0 = call i32 @req_check_timeout(i64 0)
+  %tn0 = call i32 @req_next_timeout_ms(i64 0)
+  call void @req_reset()
+  call void @req_track(i64 1, ptr null, i32 0)
+  call void @req_track(i64 2, ptr null, i32 0)
+  call void @req_track(i64 3, ptr null, i32 0)
+  call void @req_track(i64 4, ptr null, i32 0)
+  call void @req_track(i64 5, ptr null, i32 0)
+  call void @req_track(i64 6, ptr null, i32 0)
+  %f1 = call i32 @req_finish(i64 1)
+  %f2 = call i32 @req_finish(i64 2)
+  %f3 = call i32 @req_finish(i64 3)
+  %f4 = call i32 @req_finish(i64 4)
+  %f5 = call i32 @req_finish(i64 5)
+  call void @req_mark_started(i64 6, i64 2000)
+  %t6_st = call i32 @req_check_timeout(i64 12000)
+  call void @req_reset()
+  %ok_tu0 = icmp eq i32 %tu0, 0
+  %ok_tn0 = icmp eq i32 %tn0, 10000
+  %ok_q6 = icmp eq i32 %t6_st, 1
+
+  ; 4. layout_scrollbar & layout_scroll_for_thumb accuracy
+  call void @layout_compute(float 5.600000e+02, i32 10, ptr %layout)
+  %has_sb = call i32 @layout_scrollbar(ptr %layout, float 0.0, ptr %sbl)
+  %tt_p = getelementptr %struct.ScrollbarLayout, ptr %sbl, i64 0, i32 0, i32 1
+  %tb_p = getelementptr %struct.ScrollbarLayout, ptr %sbl, i64 0, i32 0, i32 3
+  %tht_p = getelementptr %struct.ScrollbarLayout, ptr %sbl, i64 0, i32 2, i32 1
+  %thb_p = getelementptr %struct.ScrollbarLayout, ptr %sbl, i64 0, i32 2, i32 3
+  %ms_p = getelementptr %struct.ScrollbarLayout, ptr %sbl, i64 0, i32 3
+  %t_top = load float, ptr %tt_p, align 4
+  %t_bot = load float, ptr %tb_p, align 4
+  %th_t = load float, ptr %tht_p, align 4
+  %th_b = load float, ptr %thb_p, align 4
+  %ms = load float, ptr %ms_p, align 4
+  %th_h = fsub float %th_b, %th_t
+  %tr_h = fsub float %t_bot, %t_top
+  %travel = fsub float %tr_h, %th_h
+  %half_tr = fmul float %travel, 5.000000e-01
+  %mid_y = fadd float %t_top, %half_tr
+  %bot_y = fadd float %t_top, %travel
+  %sc_top = call float @layout_scroll_for_thumb(float %t_top, ptr %sbl)
+  %sc_mid = call float @layout_scroll_for_thumb(float %mid_y, ptr %sbl)
+  %sc_bot = call float @layout_scroll_for_thumb(float %bot_y, ptr %sbl)
+  %half_ms = fmul float %ms, 5.000000e-01
+  %d_mid0 = fsub float %sc_mid, %half_ms
+  %d_mid = call float @llvm.fabs.f32(float %d_mid0)
+  %d_bot0 = fsub float %sc_bot, %ms
+  %d_bot = call float @llvm.fabs.f32(float %d_bot0)
+  %ok_sb0 = icmp eq i32 %has_sb, 1
+  %ok_sb1 = fcmp oeq float %sc_top, 0.0
+  %ok_sb2 = fcmp olt float %d_mid, 0x3F847AE140000000 ; 0.01
+  %ok_sb3 = fcmp olt float %d_bot, 0x3F847AE140000000 ; 0.01
+
+  %g1 = and i1 %ok_s0, %ok_smin
+  %g2 = and i1 %ok_smax, %ok_sneg
+  %g3 = and i1 %ok_shi, %ok_sy
+  %g4 = and i1 %ok_sy2, %ok_in1
+  %g5 = and i1 %ok_in2, %ok_rev
+  %g6 = and i1 %ok_errs, %ok_tu0
+  %g7 = and i1 %ok_tn0, %ok_q6
+  %g8 = and i1 %ok_sb0, %ok_sb1
+  %g9 = and i1 %ok_sb2, %ok_sb3
+  %ga = and i1 %g1, %g2
+  %gb = and i1 %g3, %g4
+  %gc = and i1 %g5, %g6
+  %gd = and i1 %g7, %g8
+  %gab = and i1 %ga, %gb
+  %gcd = and i1 %gc, %gd
+  %g18 = and i1 %gab, %gcd
+  %res = and i1 %g18, %g9
+  ret i1 %res
+}
+
 ; ============================================================================
 ; Console Entry Point
 ; ============================================================================
@@ -852,6 +1029,9 @@ entry:
   %t12 = call i1 @test_12_worker_thread()
   %t12i = zext i1 %t12 to i32
   call void @lml_test_record(ptr @msg_t12, i32 %t12i)
+  %t13 = call i1 @test_13_edge_cases()
+  %t13i = zext i1 %t13 to i32
+  call void @lml_test_record(ptr @msg_t13, i32 %t13i)
 
   %code = call i32 @lml_test_finish()
   ret i32 %code

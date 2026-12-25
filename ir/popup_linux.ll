@@ -65,6 +65,7 @@ declare i32 @layout_scrollbar(ptr, float, ptr)
 declare i32 @layout_slider_value(float, float, float)
 declare i32 @layout_rect_contains(ptr, float, float)
 declare i32 @layout_hit_test(ptr, float, float, i32, i32, float, ptr)
+declare float @layout_scroll_for_thumb(float, ptr)
 declare float @layout_scroll_reveal_row(i32, float, float, float)
 
 ; platform_linux.ll & render_linux.ll
@@ -266,6 +267,43 @@ done:
   ret void
 }
 
+define internal i32 @popup_slider_already_at(i32 %index, i32 %val) nounwind {
+entry:
+  %cnt = load i32, ptr @g_monitor_count, align 4
+  %sync = load i32, ptr @g_popup_sync, align 4
+  %is_sync = icmp ne i32 %sync, 0
+  br i1 %is_sync, label %sync_chk, label %single_chk
+sync_chk:
+  %empty = icmp sle i32 %cnt, 0
+  br i1 %empty, label %yes, label %sloop
+sloop:
+  %i = phi i32 [ 0, %sync_chk ], [ %i1, %snext ]
+  %i64 = zext i32 %i to i64
+  %bp = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %i64, i32 2
+  %b = load i32, ptr %bp, align 4
+  %eq = icmp eq i32 %b, %val
+  br i1 %eq, label %snext, label %no
+snext:
+  %i1 = add i32 %i, 1
+  %more = icmp slt i32 %i1, %cnt
+  br i1 %more, label %sloop, label %yes
+single_chk:
+  %ok1 = icmp sge i32 %index, 0
+  %ok2 = icmp slt i32 %index, %cnt
+  %ok = and i1 %ok1, %ok2
+  br i1 %ok, label %chk_one, label %no
+chk_one:
+  %idx64 = zext i32 %index to i64
+  %bp2 = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %idx64, i32 2
+  %b2 = load i32, ptr %bp2, align 4
+  %eq2 = icmp eq i32 %b2, %val
+  br i1 %eq2, label %yes, label %no
+yes:
+  ret i32 1
+no:
+  ret i32 0
+}
+
 define internal void @popup_update_slider_from_x(i32 %idx, float %x, ptr %layout) nounwind {
 entry:
   %row = alloca %struct.RowLayout, align 4
@@ -283,6 +321,10 @@ calc:
   %tl = load float, ptr %tlp, align 4
   %tr = load float, ptr %trp, align 4
   %val = call i32 @layout_slider_value(float %x, float %tl, float %tr)
+  %same = call i32 @popup_slider_already_at(i32 %idx, i32 %val)
+  %chg = icmp eq i32 %same, 0
+  br i1 %chg, label %emit, label %done
+emit:
   %i64 = zext i32 %idx to i64
   %idp = getelementptr [16 x %struct.MonitorItem], ptr @g_monitors, i64 0, i64 %i64, i32 0, i64 0
   %cp = call i32 @lml_wstr_copy(ptr %id_copy, i32 160, ptr %idp)
@@ -298,23 +340,11 @@ entry:
   %scr = load float, ptr @g_popup_scroll, align 4
   %has = call i32 @layout_scrollbar(ptr %layout, float %scr, ptr %sbl)
   %ok = icmp ne i32 %has, 0
-  br i1 %ok, label %calc, label %done
-calc:
-  %trp = getelementptr %struct.ScrollbarLayout, ptr %sbl, i64 0, i32 3
-  %tr = load float, ptr %trp, align 4
-  %ok_tr = fcmp ogt float %tr, 0.0
-  br i1 %ok_tr, label %apply, label %done
+  br i1 %ok, label %apply, label %done
 apply:
-  %tp = getelementptr %struct.ScrollbarLayout, ptr %sbl, i64 0, i32 0, i32 1
-  %track_top = load float, ptr %tp, align 4
   %grab = load float, ptr @g_popup_sb_grab, align 4
-  %y_g = fsub float %y, %grab
-  %num = fsub float %y_g, %track_top
-  %rat0 = fdiv float %num, %tr
-  %rat = call float @lml_fclamp(float %rat0, float 0.0, float 1.0)
-  %msp = getelementptr %struct.PopupLayout, ptr %layout, i64 0, i32 9
-  %ms = load float, ptr %msp, align 4
-  %next = fmul float %rat, %ms
+  %want_top = fsub float %y, %grab
+  %next = call float @layout_scroll_for_thumb(float %want_top, ptr %sbl)
   %diff = fsub float %next, %scr
   %ad = call float @llvm.fabs.f32(float %diff)
   %moved = fcmp ogt float %ad, 0x3FB99999A0000000 ; 0.1
@@ -431,7 +461,10 @@ entry:
   store i32 0, ptr @g_popup_hov_i, align 4
   store i32 0, ptr @g_popup_prs_k, align 4
   store i32 0, ptr @g_popup_prs_i, align 4
+  store i32 0, ptr @g_popup_foc_k, align 4
+  store i32 0, ptr @g_popup_foc_i, align 4
   store i32 0, ptr @g_popup_show_ring, align 4
+  store float 0.0, ptr @g_popup_scroll, align 4
   store i32 0, ptr @g_cur_hand, align 4
   ret void
 }
@@ -510,7 +543,6 @@ paint:
   call void @layout_compute(float %hf, i32 %cnt, ptr %layout)
   call void @popup_clamp_scroll(ptr %layout)
 
-  %z = call ptr @memset(ptr %rs, i32 0, i64 80)
   %dm = load i32, ptr @g_popup_dark, align 4
   %acc = load i32, ptr @g_popup_accent, align 4
   %sy = load i32, ptr @g_popup_sync, align 4
@@ -631,6 +663,10 @@ entry:
   br i1 %is_psl, label %drag_sl, label %chk_psb
 
 drag_sl:
+  %rf_sl = load i32, ptr @g_popup_refreshing, align 4
+  %not_rf_sl = icmp eq i32 %rf_sl, 0
+  br i1 %not_rf_sl, label %do_drag_sl, label %done
+do_drag_sl:
   call void @popup_update_slider_from_x(i32 %pi, float %x, ptr %layout)
   ret i32 0
 
@@ -736,11 +772,12 @@ do_sb:
   store i32 3, ptr @g_popup_prs_k, align 4
   store i32 0, ptr @g_popup_prs_i, align 4
   %stp = getelementptr %struct.ScrollbarLayout, ptr %sbl, i64 0, i32 2
+  %th_l = load float, ptr %stp, align 4
   %ttp = getelementptr %struct.RectF, ptr %stp, i64 0, i32 1
   %tbp = getelementptr %struct.RectF, ptr %stp, i64 0, i32 3
   %tt = load float, ptr %ttp, align 4
   %tb = load float, ptr %tbp, align 4
-  %in_th = call i32 @layout_rect_contains(ptr %stp, float %x, float %y)
+  %in_th = call i32 @layout_rect_contains(ptr %stp, float %th_l, float %y)
   %on_th = icmp ne i32 %in_th, 0
   br i1 %on_th, label %grab_th, label %jump_th
 grab_th:
@@ -1307,16 +1344,12 @@ entry:
 
   %w0 = load ptr, ptr @g_popup_win, align 8
   %exists = icmp ne ptr %w0, null
-  br i1 %exists, label %reuse, label %create_new
+  br i1 %exists, label %show_win, label %create_new
 
 create_new:
   %ok = call i32 @popup_create_window(ptr %pl)
   %good = icmp ne i32 %ok, 0
   br i1 %good, label %show_win, label %fail
-
-reuse:
-  call void @popup_apply_placement(ptr %pl)
-  br label %show_win
 
 show_win:
   %win = load ptr, ptr @g_popup_win, align 8
@@ -1420,10 +1453,26 @@ chk_prs:
   %p1 = icmp eq i32 %pk, 1
   %p2 = icmp sge i32 %pi, %cnt
   %clr_p = and i1 %p1, %p2
-  br i1 %clr_p, label %do_clrp, label %clamp_and_inv
+  br i1 %clr_p, label %do_clrp, label %chk_hov
 do_clrp:
   store i32 0, ptr @g_popup_prs_k, align 4
   store i32 0, ptr @g_popup_prs_i, align 4
+  br label %chk_hov
+chk_hov:
+  %hk = load i32, ptr @g_popup_hov_k, align 4
+  %hi = load i32, ptr @g_popup_hov_i, align 4
+  %h1 = icmp eq i32 %hk, 1
+  %h2 = icmp sge i32 %hi, %cnt
+  %clr_h = and i1 %h1, %h2
+  br i1 %clr_h, label %do_clrh, label %clamp_and_inv
+do_clrh:
+  store i32 0, ptr @g_popup_hov_k, align 4
+  store i32 0, ptr @g_popup_hov_i, align 4
+  %da_h = load ptr, ptr @g_popup_da, align 8
+  %has_da = icmp ne ptr %da_h, null
+  br i1 %has_da, label %clr_cur, label %clamp_and_inv
+clr_cur:
+  call void @popup_update_cursor(ptr %da_h, i32 0, i32 0)
   br label %clamp_and_inv
 
 clamp_and_inv:
