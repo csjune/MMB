@@ -198,8 +198,8 @@ declare dllimport void @Sleep(i32)
 @w_cli_dark = private unnamed_addr constant [37 x i16] [i16 34, i16 67, i16 58, i16 92, i16 109, i16 109, i16 98, i16 46, i16 101, i16 120, i16 101, i16 34, i16 32, i16 45, i16 45, i16 109, i16 109, i16 98, i16 45, i16 116, i16 104, i16 101, i16 109, i16 101, i16 45, i16 104, i16 101, i16 108, i16 112, i16 101, i16 114, i16 32, i16 100, i16 97, i16 114, i16 107, i16 0], align 2
 @w_cli_light = private unnamed_addr constant [35 x i16] [i16 109, i16 109, i16 98, i16 46, i16 101, i16 120, i16 101, i16 32, i16 45, i16 45, i16 109, i16 109, i16 98, i16 45, i16 116, i16 104, i16 101, i16 109, i16 101, i16 45, i16 104, i16 101, i16 108, i16 112, i16 101, i16 114, i16 32, i16 108, i16 105, i16 103, i16 104, i16 116, i16 32, i16 32, i16 0], align 2
 @w_cli_extra = private unnamed_addr constant [34 x i16] [i16 109, i16 109, i16 98, i16 46, i16 101, i16 120, i16 101, i16 32, i16 45, i16 45, i16 109, i16 109, i16 98, i16 45, i16 116, i16 104, i16 101, i16 109, i16 101, i16 45, i16 104, i16 101, i16 108, i16 112, i16 101, i16 114, i16 32, i16 100, i16 97, i16 114, i16 107, i16 32, i16 120, i16 0], align 2
-@w_ver = private unnamed_addr constant [10 x i16] [i16 77, i16 77, i16 66, i16 32, i16 48, i16 46, i16 54, i16 46, i16 48, i16 0], align 2 ; "MMB 0.6.0"
-@w_tip1 = private unnamed_addr constant [26 x i16] [i16 77, i16 77, i16 66, i16 32, i16 48, i16 46, i16 54, i16 46, i16 48, i16 10, i16 66, i16 114, i16 105, i16 103, i16 104, i16 116, i16 110, i16 101, i16 115, i16 115, i16 58, i16 32, i16 55, i16 48, i16 37, i16 0], align 2 ; "MMB 0.6.0\nBrightness: 70%"
+@w_ver = private unnamed_addr constant [10 x i16] [i16 77, i16 77, i16 66, i16 32, i16 48, i16 46, i16 54, i16 46, i16 49, i16 0], align 2 ; "MMB 0.6.1"
+@w_tip1 = private unnamed_addr constant [26 x i16] [i16 77, i16 77, i16 66, i16 32, i16 48, i16 46, i16 54, i16 46, i16 49, i16 10, i16 66, i16 114, i16 105, i16 103, i16 104, i16 116, i16 110, i16 101, i16 115, i16 115, i16 58, i16 32, i16 55, i16 48, i16 37, i16 0], align 2 ; "MMB 0.6.1\nBrightness: 70%"
 @w_m1_id = private unnamed_addr constant [5 x i16] [i16 100, i16 100, i16 99, i16 49, i16 0], align 2 ; "ddc1"
 @w_m2_id = private unnamed_addr constant [5 x i16] [i16 100, i16 100, i16 99, i16 50, i16 0], align 2 ; "ddc2"
 @w_dell = private unnamed_addr constant [5 x i16] [i16 68, i16 101, i16 108, i16 108, i16 0], align 2 ; "Dell"
@@ -234,7 +234,7 @@ define internal i1 @test_1_runtime() {
   %ok4 = icmp ne i32 %e3, 0
   %fl = call i32 @lml_floor_f32_to_i32_saturating(float -1.25)
   %cl = call i32 @lml_ceil_f32_to_i32_saturating(float 1.25)
-  %rn = call i32 @lml_round_f32_to_i32_saturating(float 0x4004CCCCC0000000) ; 2.6f
+  %rn = call i32 @lml_round_f32_to_i32_saturating(float f0x40266666) ; 2.6f
   %ok5 = icmp eq i32 %fl, -2
   %ok6 = icmp eq i32 %cl, 2
   %ok7 = icmp eq i32 %rn, 3
@@ -1007,12 +1007,12 @@ entry:
   %d_bot = call float @llvm.fabs.f32(float %d_bot0)
   %ok_sb0 = icmp eq i32 %has_sb, 1
   %ok_sb1 = fcmp oeq float %sc_top, 0.0
-  %ok_sb2 = fcmp olt float %d_mid, 0x3F847AE140000000 ; 0.01
-  %ok_sb3 = fcmp olt float %d_bot, 0x3F847AE140000000 ; 0.01
+  %ok_sb2 = fcmp olt float %d_mid, f0x3C23D70A ; 0.01
+  %ok_sb3 = fcmp olt float %d_bot, f0x3C23D70A ; 0.01
 
   ; 5. layout_slider_value i32 mul wraparound, wheel_accumulate i32 overflow, req_next_timeout_ms u64 wrap
-  %sv_hi = call i32 @layout_slider_value(float 0x41C99999A0000000, float 0.0, float 2.000000e+01) ; 858993472.0 -> 100 (old wrapped to 64!)
-  %sv_lo = call i32 @layout_slider_value(float 0xC1C9999980000000, float 0.0, float 2.000000e+01) ; -858993408.0 -> 0 (old wrapped to 100!)
+  %sv_hi = call i32 @layout_slider_value(float f0x4E4CCCCD, float 0.0, float 2.000000e+01) ; 858993472.0 -> 100 (old wrapped to 64!)
+  %sv_lo = call i32 @layout_slider_value(float f0xCE4CCCCC, float 0.0, float 2.000000e+01) ; -858993408.0 -> 0 (old wrapped to 100!)
   %ok_svh = icmp eq i32 %sv_hi, 100
   %ok_svl = icmp eq i32 %sv_lo, 0
 

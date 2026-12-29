@@ -152,12 +152,12 @@ entry:
 define internal void @palette_build(ptr %pal, i32 %dark_mode, i32 %accent_rgb) nounwind {
 entry:
   %is_dark = icmp ne i32 %dark_mode, 0
-  %hf = select i1 %is_dark, float 0x3FED70A3E0000000, float 0x3FECCCCCC0000000
-  %pf = select i1 %is_dark, float 0x3FEA3D70A0000000, float 0x3FE99999A0000000
+  %hf = select i1 %is_dark, float f0x3F6B851F, float f0x3F666666
+  %pf = select i1 %is_dark, float f0x3F51EB85, float f0x3F4CCCCD
   %acc_h = call i32 @lml_color_scaled(i32 %accent_rgb, float %hf)
   %acc_p = call i32 @lml_color_scaled(i32 %accent_rgb, float %pf)
   %lum = call float @lml_gfx_srgb24_relative_luminance(i32 %accent_rgb)
-  %bright = fcmp ogt float %lum, 0x3FDAE147A0000000 ; 0.42
+  %bright = fcmp ogt float %lum, f0x3ED70A3D ; 0.42
   %acc_fg = select i1 %bright, i32 1052688, i32 16777215 ; 0x101010 vs 0xFFFFFF
 
   call void @pal_set(ptr %pal, i32 18, i32 %accent_rgb, float 1.0)
@@ -172,21 +172,21 @@ dark:
   call void @pal_set(ptr %pal, i32 2,  i32 16119285, float 1.0)
   call void @pal_set(ptr %pal, i32 3,  i32 13158600, float 1.0)
   call void @pal_set(ptr %pal, i32 4,  i32 3815994,  float 1.0)
-  call void @pal_set(ptr %pal, i32 5,  i32 16777215, float 0x3FC1EB8520000000)
+  call void @pal_set(ptr %pal, i32 5,  i32 16777215, float f0x3E0F5C29)
   call void @pal_set(ptr %pal, i32 6,  i32 16757931, float 1.0)
-  call void @pal_set(ptr %pal, i32 7,  i32 16777215, float 0x3FDAE147A0000000)
+  call void @pal_set(ptr %pal, i32 7,  i32 16777215, float f0x3ED70A3D)
   call void @pal_set(ptr %pal, i32 8,  i32 4539717,  float 1.0)
-  call void @pal_set(ptr %pal, i32 9,  i32 16777215, float 0x3FBEB851E0000000)
-  call void @pal_set(ptr %pal, i32 10, i32 16777215, float 0x3FAEB851E0000000)
-  call void @pal_set(ptr %pal, i32 11, i32 16777215, float 0x3FB99999A0000000)
-  call void @pal_set(ptr %pal, i32 12, i32 16777215, float 0x3FA47AE140000000)
-  call void @pal_set(ptr %pal, i32 13, i32 16777215, float 0x3FB70A3D80000000)
-  call void @pal_set(ptr %pal, i32 14, i32 16777215, float 0x3F9EB851E0000000)
-  call void @pal_set(ptr %pal, i32 15, i32 16777215, float 0x3FD70A3D80000000)
-  call void @pal_set(ptr %pal, i32 16, i32 16777215, float 0x3FD47AE140000000)
-  call void @pal_set(ptr %pal, i32 17, i32 16777215, float 0x3FE147AE20000000)
-  call void @pal_set(ptr %pal, i32 21, i32 16777215, float 0x3FB99999A0000000)
-  call void @pal_set(ptr %pal, i32 23, i32 16777215, float 0x3FEC28F5C0000000)
+  call void @pal_set(ptr %pal, i32 9,  i32 16777215, float f0x3DF5C28F)
+  call void @pal_set(ptr %pal, i32 10, i32 16777215, float f0x3D75C28F)
+  call void @pal_set(ptr %pal, i32 11, i32 16777215, float f0x3DCCCCCD)
+  call void @pal_set(ptr %pal, i32 12, i32 16777215, float f0x3D23D70A)
+  call void @pal_set(ptr %pal, i32 13, i32 16777215, float f0x3DB851EC)
+  call void @pal_set(ptr %pal, i32 14, i32 16777215, float f0x3CF5C28F)
+  call void @pal_set(ptr %pal, i32 15, i32 16777215, float f0x3EB851EC)
+  call void @pal_set(ptr %pal, i32 16, i32 16777215, float f0x3EA3D70A)
+  call void @pal_set(ptr %pal, i32 17, i32 16777215, float f0x3F0A3D71)
+  call void @pal_set(ptr %pal, i32 21, i32 16777215, float f0x3DCCCCCD)
+  call void @pal_set(ptr %pal, i32 23, i32 16777215, float f0x3F6147AE)
   ret void
 
 light:
@@ -195,21 +195,21 @@ light:
   call void @pal_set(ptr %pal, i32 2,  i32 2039583,  float 1.0)
   call void @pal_set(ptr %pal, i32 3,  i32 6710886,  float 1.0)
   call void @pal_set(ptr %pal, i32 4,  i32 13684944, float 1.0)
-  call void @pal_set(ptr %pal, i32 5,  i32 0,        float 0x3FDCCCCCC0000000)
+  call void @pal_set(ptr %pal, i32 5,  i32 0,        float f0x3EE66666)
   call void @pal_set(ptr %pal, i32 6,  i32 11740702, float 1.0)
-  call void @pal_set(ptr %pal, i32 7,  i32 0,        float 0x3FD851EB80000000)
+  call void @pal_set(ptr %pal, i32 7,  i32 0,        float f0x3EC28F5C)
   call void @pal_set(ptr %pal, i32 8,  i32 16777215, float 1.0)
-  call void @pal_set(ptr %pal, i32 9,  i32 0,        float 0x3FC70A3D80000000)
-  call void @pal_set(ptr %pal, i32 10, i32 16777215, float 0x3FE70A3D80000000)
+  call void @pal_set(ptr %pal, i32 9,  i32 0,        float f0x3E3851EC)
+  call void @pal_set(ptr %pal, i32 10, i32 16777215, float f0x3F3851EC)
   call void @pal_set(ptr %pal, i32 11, i32 16382457, float 5.000000e-01)
-  call void @pal_set(ptr %pal, i32 12, i32 0,        float 0x3FAEB851E0000000)
-  call void @pal_set(ptr %pal, i32 13, i32 0,        float 0x3FB70A3D80000000)
-  call void @pal_set(ptr %pal, i32 14, i32 0,        float 0x3F9EB851E0000000)
-  call void @pal_set(ptr %pal, i32 15, i32 0,        float 0x3FD70A3D80000000)
-  call void @pal_set(ptr %pal, i32 16, i32 0,        float 0x3FD47AE140000000)
-  call void @pal_set(ptr %pal, i32 17, i32 0,        float 0x3FE147AE20000000)
-  call void @pal_set(ptr %pal, i32 21, i32 0,        float 0x3FB99999A0000000)
-  call void @pal_set(ptr %pal, i32 23, i32 0,        float 0x3FEB333340000000)
+  call void @pal_set(ptr %pal, i32 12, i32 0,        float f0x3D75C28F)
+  call void @pal_set(ptr %pal, i32 13, i32 0,        float f0x3DB851EC)
+  call void @pal_set(ptr %pal, i32 14, i32 0,        float f0x3CF5C28F)
+  call void @pal_set(ptr %pal, i32 15, i32 0,        float f0x3EB851EC)
+  call void @pal_set(ptr %pal, i32 16, i32 0,        float f0x3EA3D70A)
+  call void @pal_set(ptr %pal, i32 17, i32 0,        float f0x3F0A3D71)
+  call void @pal_set(ptr %pal, i32 21, i32 0,        float f0x3DCCCCCD)
+  call void @pal_set(ptr %pal, i32 23, i32 0,        float f0x3F59999A)
   ret void
 }
 
@@ -477,7 +477,7 @@ draw_thumb:
   call void @lml_canvas_fill_circle(ptr %canvas, float %cx, float %cy, float %outer_r, i32 %to_rgb, float %to_a)
   call void @lml_canvas_stroke_circle(ptr %canvas, float %cx, float %cy, float %outer_r, float %scale, i32 %tb_rgb, float %tb_a)
   %ir1 = select i1 %is_hov, float 6.0, float 5.0
-  %ir0 = select i1 %is_prs, float 0x4010CCCCC0000000, float %ir1 ; 4.2
+  %ir0 = select i1 %is_prs, float f0x40866666, float %ir1 ; 4.2
   %ir = fmul float %ir0, %scale
   call void @lml_canvas_fill_circle(ptr %canvas, float %cx, float %cy, float %ir, i32 %acc_rgb, float 1.0)
 

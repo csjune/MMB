@@ -672,7 +672,7 @@ do_drag_sb:
   %next = call float @layout_scroll_for_thumb(float %wt, ptr %sbl)
   %diff = fsub float %next, %scr
   %adiff = call float @llvm.fabs.f32(float %diff)
-  %moved = fcmp ogt float %adiff, 0x3FB99999A0000000 ; 0.1
+  %moved = fcmp ogt float %adiff, f0x3DCCCCCD ; 0.1
   br i1 %moved, label %set_scr, label %done
 set_scr:
   store float %next, ptr @g_popup_scroll, align 4
@@ -835,7 +835,7 @@ do_scroll:
   %next = call float @lml_fclamp(float %raw, float 0.0, float %ms)
   %diff = fsub float %next, %scr
   %adiff = call float @llvm.fabs.f32(float %diff)
-  %moved = fcmp ogt float %adiff, 0x3FB99999A0000000 ; 0.1
+  %moved = fcmp ogt float %adiff, f0x3DCCCCCD ; 0.1
   br i1 %moved, label %apply_scr, label %done
 apply_scr:
   store float %next, ptr @g_popup_scroll, align 4

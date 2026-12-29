@@ -12,4 +12,4 @@
 
 ## Verification
 
-- Run `lml lint`, `lml test`, and `lml build` (and verify Linux IR modules with `clang -x ir -target x86_64-unknown-linux-gnu` when working on Windows).
+- Run `lml lint`, `lml lint --abi` (with and without `--dev`, for both `windows-x64` and `linux-x64`), `lml test`, and `lml build` (and verify Linux IR modules with `clang -x ir -target x86_64-unknown-linux-gnu` when working on Windows).
