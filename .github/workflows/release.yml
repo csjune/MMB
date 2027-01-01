@@ -72,7 +72,7 @@ jobs:
 
       # LLVM 23.1.8 has no official Windows x64 host archive.
       - name: Cache LLVM 23.1.7 (Windows x64)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: C:\llvm-23
           key: llvm-23.1.7-win-x64
